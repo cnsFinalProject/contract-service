@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: ko-KR
+tone_instructions: "contract-service의 변경에서 문제가 발생하는 조건, 관련 근거와 수정 후 확인 방법을 한국어로 간결하게 제시한다."
+reviews:
+  profile: chill
+  request_changes_workflow: false
+  high_level_summary: true
+  poem: false
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "^develop$"
+      - "^main$"
+  path_instructions:
+    - path: "**/*.{java,kt}"
+      instructions: >-
+        계약 당사자와 지정 초대 수신자를 확인하고, 수락·서명 시 요청 버전과 현재 버전을 원자적으로 비교하는지 본다. 조건 변경 후에도 기존 원문과 서명 기록을 보존하고, 같은 제안의 원문은 DocumentService와 합의한 방식으로 재사용하는지 확인한다.
+        송금과 취소 경합에서 유효한 상태 전이만 반영하고, TradeService의 확정 이체 결과를 기준으로 갱신하는지 확인한다. 계약 상태와 Outbox를 같은 DB 트랜잭션으로 저장하고 최신 계약은 조회 권한을 확인한 뒤 반환하는지 검토한다.
+        다른 서비스의 DB 직접 접근, 합의되지 않은 API·이벤트 변경, 실제 개인정보나 비밀값이 테스트와 로그에 남는 경로를 확인한다.
+    - path: "**/*.{yml,yaml,properties}"
+      instructions: >-
+        메시지 브로커와 내부 API 환경 설정이 합의된 계약을 따르는지 확인한다. 계약 원문·서명 데이터가 이벤트 예시나 로그에 노출되는지도 확인한다.
+    - path: "**/*.md"
+      instructions: >-
+        서비스 경계, 요구사항과 API·이벤트 초안, 실행 절차가 저장소의 실제 상태와 일치하는지 확인한다.
+        팀에서 확정하지 않은 경로·필드·상태 코드·이벤트·WBS 번호와 검증하지 않은 결과를 확정으로 표시하는지 검토한다.
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - "docs/project-context.md"
+      - "docs/architecture/overview.md"
+      - "docs/api/README.md"
