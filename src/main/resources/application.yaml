@@ -7,3 +7,6 @@ spring:
       connection-init-sql: SET time_zone = '+00:00'
   jpa:
     open-in-view: false
+    hibernate:
+      # 표는 Flyway가 만들고, 켜질 때 엔티티가 표와 맞는지 확인만 한다
+      ddl-auto: validate
