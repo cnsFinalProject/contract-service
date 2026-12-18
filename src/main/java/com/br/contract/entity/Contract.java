@@ -1,0 +1,77 @@
+package com.br.contract.entity;
+
+import com.br.common.persistence.BaseTimeEntity;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.Instant;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+/**
+ * 계약기본(tb_ctrt_m). 계약 상태와 지금 조건의 기준이다. 컬럼의 뜻과 CHECK 제약은 V2__init.sql 머리말에 있다.
+ * 3.3.1(조회)에 필요한 컬럼만 매핑했다. 송금, 이자율, 상환 유형 컬럼은 그 기능을 만들 때 더한다.
+ */
+@Entity
+@Table(name = "tb_ctrt_m")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class Contract extends BaseTimeEntity {
+
+    /** API contractId */
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "sn")
+    private Long id;
+
+    /** 문서번호(API contractNo). 합의 전이면 null */
+    @Column(name = "doc_no")
+    private String contractNo;
+
+    /** 이 계약이 나온 연결(tb_ctpt_lnkg_t.sn) */
+    @Column(name = "ctpt_lnkg_sn")
+    private Long linkId;
+
+    /** 빌려주는 사람. 연결 대기 동안은 null일 수 있다 */
+    @Column(name = "crdtr_sn")
+    private Long lenderId;
+
+    /** 빌리는 사람. 연결 대기 동안은 null일 수 있다 */
+    @Column(name = "dbtr_sn")
+    private Long borrowerId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "stts_cd")
+    private ContractStatus status;
+
+    /** 원금(원). 합의 전이면 null */
+    @Column(name = "prn_amt")
+    private Long amount;
+
+    /** 회차 수. DB 기본값이 1이라 합의 전에도 1이 들어 있다 */
+    @Column(name = "inst_cnt")
+    private int installmentCount;
+
+    /** ENDED, CANCELLED일 때만 있다 */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "end_rsn_cd")
+    private EndReason endReason;
+
+    /** 완납 시각 */
+    @Column(name = "cmptn_dt")
+    private Instant completedAt;
+
+    /** 취소 확정 시각. CANCELLED일 때만 있다 */
+    @Column(name = "rtrcn_dt")
+    private Instant cancelledAt;
+
+    /** API ContractDetail.version. @Version으로 쓸지는 협상(3.3.3)에서 정한다 */
+    @Column(name = "ver")
+    private int version;
+}
