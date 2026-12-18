@@ -74,4 +74,12 @@ public class Contract extends BaseTimeEntity {
     /** API ContractDetail.version. @Version으로 쓸지는 협상(3.3.3)에서 정한다 */
     @Column(name = "ver")
     private int version;
+
+    /** 이 사람이 맡은 역할. 당사자가 아니면 null */
+    public PartyRole roleOf(Long userId) {
+        if (userId.equals(lenderId)) {
+            return PartyRole.LENDER;
+        }
+        return userId.equals(borrowerId) ? PartyRole.BORROWER : null;
+    }
 }
