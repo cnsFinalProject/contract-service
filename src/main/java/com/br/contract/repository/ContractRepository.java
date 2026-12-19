@@ -1,0 +1,82 @@
+package com.br.contract.repository;
+
+import com.br.contract.entity.Contract;
+import com.br.contract.entity.ContractStatus;
+import java.time.Instant;
+import java.util.Collection;
+import java.util.List;
+import org.springframework.data.domain.Limit;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+
+public interface ContractRepository extends JpaRepository<Contract, Long> {
+
+    /**
+     * 두 사람 사이에 실제로 돈이 오간 다른 계약이 있는지 본다(API firstWithPeer의 반대). 누가 빌려줬는지는 따지지 않는다.
+     */
+    @Query("""
+            select count(c) > 0 from Contract c
+            where c.id <> :contractId
+              and c.status in (REPAYING, COMPLETED)
+              and ((c.lenderId = :userId and c.borrowerId = :peerId)
+                or (c.lenderId = :peerId and c.borrowerId = :userId))
+            """)
+    boolean existsOtherDisbursedContract(Long contractId, Long userId, Long peerId);
+
+    /** 홈 목록. 최근에 바뀐 순이다. 첫 쪽이면 커서 값 두 개가 null이다 */
+    @Query("""
+            select c from Contract c
+            where (c.lenderId = :userId or c.borrowerId = :userId)
+              and c.status in :statuses
+              and (:cursorTime is null
+                or c.updatedAt < :cursorTime
+                or (c.updatedAt = :cursorTime and c.id < :cursorId))
+            order by c.updatedAt desc, c.id desc
+            """)
+    List<Contract> findActive(Long userId, Collection<ContractStatus> statuses,
+                              Instant cursorTime, Long cursorId, Limit limit);
+
+    @Query("""
+            select count(c) from Contract c
+            where (c.lenderId = :userId or c.borrowerId = :userId)
+              and c.status in :statuses
+            """)
+    long countActive(Long userId, Collection<ContractStatus> statuses);
+
+    /**
+     * 끝난 계약 목록. 최근에 끝난 순이다. ENDED의 끝난 시각은 계약 테이블에 없어 상태 이력에서 읽는다.
+     * 연결 단계에서 끊긴 것은 계약이 만들어지지 않은 것이라 뺀다.
+     *
+     * @param from 이 시각부터. null이면 처음부터
+     * @param to   이 시각 전까지. null이면 끝까지
+     */
+    @Query("""
+            select new com.br.contract.repository.ClosedContract(
+                c, h.actorId, coalesce(c.completedAt, c.cancelledAt, h.createdAt))
+            from Contract c
+            left join ContractStatusHistory h on h.contractId = c.id and h.status = ENDED
+            where (c.lenderId = :userId or c.borrowerId = :userId)
+              and c.status in :statuses
+              and (c.status <> CANCELLED or c.endReason in (CANCEL_AGREED, UNSENT_24H))
+              and (:from is null or coalesce(c.completedAt, c.cancelledAt, h.createdAt) >= :from)
+              and (:to is null or coalesce(c.completedAt, c.cancelledAt, h.createdAt) < :to)
+              and (:cursorTime is null
+                or coalesce(c.completedAt, c.cancelledAt, h.createdAt) < :cursorTime
+                or (coalesce(c.completedAt, c.cancelledAt, h.createdAt) = :cursorTime and c.id < :cursorId))
+            order by coalesce(c.completedAt, c.cancelledAt, h.createdAt) desc, c.id desc
+            """)
+    List<ClosedContract> findClosed(Long userId, Collection<ContractStatus> statuses, Instant from, Instant to,
+                                    Instant cursorTime, Long cursorId, Limit limit);
+
+    @Query("""
+            select count(c)
+            from Contract c
+            left join ContractStatusHistory h on h.contractId = c.id and h.status = ENDED
+            where (c.lenderId = :userId or c.borrowerId = :userId)
+              and c.status in :statuses
+              and (c.status <> CANCELLED or c.endReason in (CANCEL_AGREED, UNSENT_24H))
+              and (:from is null or coalesce(c.completedAt, c.cancelledAt, h.createdAt) >= :from)
+              and (:to is null or coalesce(c.completedAt, c.cancelledAt, h.createdAt) < :to)
+            """)
+    long countClosed(Long userId, Collection<ContractStatus> statuses, Instant from, Instant to);
+}
