@@ -9,7 +9,7 @@ import lombok.Builder;
 
 /**
  * 계약 상세(API ContractDetail). 명세의 나머지 필드는 그 값을 만드는 기능에서 더한다.
- * TODO(3.3.1 목록): peer
+ * TODO(3.2.6.1 뒤): peer
  * TODO(3.3.3 협상): turnRole, turnExpiresAt, latestOffer, counterRemaining
  * TODO(3.3.4 서명): checks, mySafetyCheck, document
  * TODO(취소, 변경): pendingCancel, pendingChange, changeLimits
