@@ -2,7 +2,13 @@ package com.br.contract.service;
 
 import com.br.common.error.BusinessException;
 import com.br.common.error.CommonErrorCode;
+import com.br.common.page.CursorPage;
+import com.br.contract.dto.ClosedType;
+import com.br.contract.dto.ContractCardResponse;
 import com.br.contract.dto.ContractDetailResponse;
+import com.br.contract.dto.ContractListRequest;
+import com.br.contract.dto.ContractListResponse;
+import com.br.contract.dto.ContractScope;
 import com.br.contract.dto.MyAction;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
@@ -11,13 +17,22 @@ import com.br.contract.entity.ContractStatusHistory;
 import com.br.contract.entity.EndReason;
 import com.br.contract.entity.PartyRole;
 import com.br.contract.entity.PeerLink;
+import com.br.contract.repository.ClosedContract;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
 import com.br.contract.repository.PeerLinkRepository;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,10 +44,96 @@ public class ContractQueryService {
     private static final Duration CONNECT_TTL = Duration.ofMinutes(3);
     private static final Duration DISBURSE_TTL = Duration.ofHours(24);
     private static final Duration OFFERS_KEEP = Duration.ofDays(30);
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+
+    private static final Set<ContractStatus> CLOSED_STATUSES =
+            EnumSet.of(ContractStatus.COMPLETED, ContractStatus.CANCELLED, ContractStatus.ENDED);
+    private static final Set<ContractStatus> ACTIVE_STATUSES =
+            EnumSet.complementOf(EnumSet.copyOf(CLOSED_STATUSES));
 
     private final ContractRepository contractRepository;
     private final PeerLinkRepository peerLinkRepository;
     private final ContractStatusHistoryRepository historyRepository;
+
+    /** API-CTR-01 */
+    @Transactional(readOnly = true)
+    public ContractListResponse getList(Long userId, ContractListRequest request) {
+        return request.scope() == ContractScope.ACTIVE
+                ? activeList(userId, request) : closedList(userId, request);
+    }
+
+    private ContractListResponse activeList(Long userId, ContractListRequest request) {
+        Set<ContractStatus> statuses = EnumSet.copyOf(ACTIVE_STATUSES);
+        if (Boolean.TRUE.equals(request.includeCompleted())) {
+            statuses.add(ContractStatus.COMPLETED);
+        }
+        Cursor cursor = Cursor.parse(request.cursor());
+        int size = CursorPage.normalizeSize(request.size());
+
+        CursorPage<Contract> page = CursorPage.of(
+                contractRepository.findActive(userId, statuses, cursor.time(), cursor.id(), Limit.of(size + 1)),
+                size, contract -> Cursor.format(contract.getUpdatedAt(), contract.getId()));
+
+        // 카드마다 읽지 않고 한 쪽의 연결을 한 번에 읽는다
+        Map<Long, PeerLink> links = peerLinkRepository
+                .findAllById(page.items().stream().map(Contract::getLinkId).toList()).stream()
+                .collect(Collectors.toMap(PeerLink::getId, Function.identity()));
+        List<ContractCardResponse> items = page.items().stream()
+                .map(contract -> card(contract, userId, null, contract.getCompletedAt(),
+                        userId.equals(links.get(contract.getLinkId()).getRequesterId())))
+                .toList();
+        return new ContractListResponse(items, page.nextCursor(), contractRepository.countActive(userId, statuses));
+    }
+
+    private ContractListResponse closedList(Long userId, ContractListRequest request) {
+        Set<ContractStatus> statuses = closedStatuses(request.closedType());
+        Instant from = startOfDay(request.from());
+        // 끝 날짜도 포함하므로 다음 날 0시 전까지 본다
+        Instant to = request.to() == null ? null : startOfDay(request.to().plusDays(1));
+        Cursor cursor = Cursor.parse(request.cursor());
+        int size = CursorPage.normalizeSize(request.size());
+
+        CursorPage<ClosedContract> page = CursorPage.of(
+                contractRepository.findClosed(
+                        userId, statuses, from, to, cursor.time(), cursor.id(), Limit.of(size + 1)),
+                size, row -> Cursor.format(row.closedAt(), row.contract().getId()));
+
+        // 끝난 계약은 할 일이 없어 누가 연결을 시작했는지 볼 필요가 없다
+        List<ContractCardResponse> items = page.items().stream()
+                .map(row -> card(row.contract(), userId, row.enderId(), row.closedAt(), false))
+                .toList();
+        return new ContractListResponse(
+                items, page.nextCursor(), contractRepository.countClosed(userId, statuses, from, to));
+    }
+
+    private static ContractCardResponse card(
+            Contract contract, Long userId, Long enderId, Instant closedAt, boolean requester) {
+        return ContractCardResponse.builder()
+                .contractId(contract.getId())
+                .contractNo(contract.getContractNo())
+                .status(contract.getStatus())
+                .endReason(endReasonFor(userId, contract.getEndReason(), enderId))
+                .myRole(contract.roleOf(userId))
+                .amount(contract.getAmount())
+                // DB 기본값이 1이라 합의 전에도 1이 들어 있다
+                .installmentCount(contract.getContractNo() == null ? null : contract.getInstallmentCount())
+                .myAction(myAction(contract.getStatus(), requester))
+                .updatedAt(contract.getUpdatedAt())
+                .closedAt(closedAt)
+                .build();
+    }
+
+    private static Set<ContractStatus> closedStatuses(ClosedType type) {
+        return switch (type) {
+            case null -> CLOSED_STATUSES;
+            case PAID_OFF -> EnumSet.of(ContractStatus.COMPLETED);
+            case CANCELLED_OR_ENDED -> EnumSet.of(ContractStatus.CANCELLED, ContractStatus.ENDED);
+        };
+    }
+
+    private static Instant startOfDay(LocalDate date) {
+        return date == null ? null : date.atStartOfDay(KST).toInstant();
+    }
 
     /** API-CTR-02 */
     @Transactional(readOnly = true)
@@ -142,5 +243,26 @@ public class ContractQueryService {
 
     private static Instant plus(Instant time, Duration duration) {
         return time == null ? null : time.plus(duration);
+    }
+
+    /** 목록 커서. 마지막 카드의 정렬 시각(밀리초)과 계약 번호를 "시각_번호"로 잇는다 */
+    private record Cursor(Instant time, Long id) {
+
+        static String format(Instant time, Long id) {
+            return time.toEpochMilli() + "_" + id;
+        }
+
+        /** 첫 쪽이면 두 값이 모두 null이다 */
+        static Cursor parse(String cursor) {
+            if (cursor == null) {
+                return new Cursor(null, null);
+            }
+            try {
+                String[] parts = cursor.split("_", 2);
+                return new Cursor(Instant.ofEpochMilli(Long.parseLong(parts[0])), Long.valueOf(parts[1]));
+            } catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
+                throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+            }
+        }
     }
 }
