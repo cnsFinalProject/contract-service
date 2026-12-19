@@ -91,9 +91,11 @@ class ContractRepositoryTest {
         long linkId = lastInsertId();
         boolean cancelled = status.equals("CANCELLED");
         jdbc.update("insert into tb_ctrt_m (doc_no, ctpt_lnkg_sn, crdtr_sn, dbtr_sn, stts_cd, prn_amt, dudt_ymd,"
-                        + " rpmt_type_cd, end_rsn_cd, rtrcn_dt)"
-                        + " values (?, ?, ?, ?, ?, 100000, '2027-01-31', 'LUMP_SUM', ?, if(?, now(3), null))",
-                "TEST-" + linkId, linkId, lenderId, borrowerId, status, cancelled ? "UNSENT_24H" : null, cancelled);
+                        + " rpmt_type_cd, end_rsn_cd, rtrcn_dt, cmptn_dt)"
+                        + " values (?, ?, ?, ?, ?, 100000, '2027-01-31', 'LUMP_SUM', ?,"
+                        + " if(?, now(3), null), if(?, now(3), null))",
+                "TEST-" + linkId, linkId, lenderId, borrowerId, status, cancelled ? "UNSENT_24H" : null, cancelled,
+                status.equals("COMPLETED"));
         return lastInsertId();
     }
 
