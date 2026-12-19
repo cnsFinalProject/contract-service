@@ -18,10 +18,12 @@ import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.ContractStatusHistory;
 import com.br.contract.entity.EndReason;
+import com.br.contract.entity.Invite;
 import com.br.contract.entity.PartyRole;
 import com.br.contract.entity.PeerLink;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
+import com.br.contract.repository.InviteRepository;
 import com.br.contract.repository.PeerLinkRepository;
 import java.time.Duration;
 import java.time.Instant;
@@ -58,6 +60,9 @@ class ContractQueryServiceTest {
     @Mock
     private ContractStatusHistoryRepository historyRepository;
 
+    @Mock
+    private InviteRepository inviteRepository;
+
     @InjectMocks
     private ContractQueryService service;
 
@@ -75,6 +80,7 @@ class ContractQueryServiceTest {
         set(contract, "borrowerId", BORROWER);
 
         link = entity(PeerLink.class);
+        set(link, "id", LINK_ID);
         set(link, "requesterId", LENDER);
         set(link, "method", ConnectMethod.QR);
         set(link, "createdAt", OPENED_AT);
@@ -116,13 +122,23 @@ class ContractQueryServiceTest {
             "PEER_JOINED,    WAIT_PEER,    CONFIRM_PEER",
             "PEER_CONFIRMED, CONFIRM_PEER, WAIT_PEER",
     })
-    void 연결_단계는_찍은_사람이_먼저_확인하고_연_때부터_3분_뒤_만료된다(
+    void QR_연결_단계는_찍은_사람이_먼저_확인하고_연_때부터_3분_뒤_만료된다(
             ContractStatus status, MyAction requesterAction, MyAction peerAction) {
         set(contract, "status", status);
 
         assertThat(detailFor(LENDER).myAction()).isEqualTo(requesterAction);
         assertThat(detailFor(BORROWER).myAction()).isEqualTo(peerAction);
         assertThat(detailFor(LENDER).expiresAt()).isEqualTo(Instant.parse("2026-12-18T01:03:00Z"));
+    }
+
+    @Test
+    void 초대는_저장된_만료_시각을_준다() {
+        set(link, "method", ConnectMethod.INVITE);
+        Invite invite = entity(Invite.class);
+        set(invite, "expiresAt", at(7));
+        given(inviteRepository.findFirstByLinkIdOrderByIdDesc(LINK_ID)).willReturn(Optional.of(invite));
+
+        assertThat(detailFor(LENDER).expiresAt()).isEqualTo(at(7));
     }
 
     @ParameterizedTest

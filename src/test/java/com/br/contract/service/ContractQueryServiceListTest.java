@@ -20,6 +20,7 @@ import com.br.contract.entity.PeerLink;
 import com.br.contract.repository.ClosedContract;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
+import com.br.contract.repository.InviteRepository;
 import com.br.contract.repository.PeerLinkRepository;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -62,6 +63,9 @@ class ContractQueryServiceListTest {
 
     @Mock
     private ContractStatusHistoryRepository historyRepository;
+
+    @Mock
+    private InviteRepository inviteRepository;
 
     @InjectMocks
     private ContractQueryService service;

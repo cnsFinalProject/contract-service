@@ -15,11 +15,13 @@ import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.ContractStatusHistory;
 import com.br.contract.entity.EndReason;
+import com.br.contract.entity.Invite;
 import com.br.contract.entity.PartyRole;
 import com.br.contract.entity.PeerLink;
 import com.br.contract.repository.ClosedContract;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
+import com.br.contract.repository.InviteRepository;
 import com.br.contract.repository.PeerLinkRepository;
 import java.time.Duration;
 import java.time.Instant;
@@ -54,6 +56,7 @@ public class ContractQueryService {
     private final ContractRepository contractRepository;
     private final PeerLinkRepository peerLinkRepository;
     private final ContractStatusHistoryRepository historyRepository;
+    private final InviteRepository inviteRepository;
 
     /** API-CTR-01 */
     @Transactional(readOnly = true)
@@ -170,7 +173,7 @@ public class ContractQueryService {
                 // 초대는 수락하면 바로 협상이라 PEER_JOINED를 거치지 않는다
                 .joinedAt(link.getMethod() == ConnectMethod.INVITE
                         ? link.getConnectedAt() : firstTimeOf(histories, ContractStatus.PEER_JOINED))
-                .expiresAt(isConnecting(status) ? link.getCreatedAt().plus(CONNECT_TTL) : null)
+                .expiresAt(isConnecting(status) ? expiresAt(link) : null)
                 .connectedAt(link.getConnectedAt())
                 .endedAt(endedBeforeSigned ? end.getCreatedAt() : null)
                 .endedByRole(endedBeforeSigned && enderId != null ? contract.roleOf(enderId) : null)
@@ -214,6 +217,13 @@ public class ContractQueryService {
             case ENDED -> end.getCreatedAt();
             default -> null;
         };
+    }
+
+    /** 초대는 저장된 만료 시각, QR은 처음 연 때부터 3분이다. QR을 찍어도 늘어나지 않는다 */
+    private Instant expiresAt(PeerLink link) {
+        return link.getMethod() == ConnectMethod.INVITE
+                ? inviteRepository.findFirstByLinkIdOrderByIdDesc(link.getId()).map(Invite::getExpiresAt).orElseThrow()
+                : link.getCreatedAt().plus(CONNECT_TTL);
     }
 
     private static boolean isConnecting(ContractStatus status) {
