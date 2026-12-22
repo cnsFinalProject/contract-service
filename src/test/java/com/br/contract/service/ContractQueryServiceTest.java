@@ -12,6 +12,7 @@ import com.br.common.error.BusinessException;
 import com.br.common.error.CommonErrorCode;
 import com.br.common.error.ErrorCode;
 import com.br.contract.dto.ContractDetailResponse;
+import com.br.contract.dto.ContractPartyResponse;
 import com.br.contract.dto.MyAction;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
@@ -253,6 +254,50 @@ class ContractQueryServiceTest {
         given(contractRepository.existsOtherDisbursedContract(CONTRACT_ID, LENDER, BORROWER)).willReturn(true);
 
         assertThat(detailFor(LENDER).firstWithPeer()).isFalse();
+    }
+
+    @Test
+    void 당사자_확인도_없는_계약이면_CONTRACT_NOT_FOUND다() {
+        given(contractRepository.findById(99L)).willReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.getParty(99L, LENDER))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(ContractErrorCode.CONTRACT_NOT_FOUND));
+    }
+
+    @Test
+    void 당사자_확인은_두_당사자에게_각자의_역할을_준다() {
+        assertThat(service.getParty(CONTRACT_ID, LENDER))
+                .isEqualTo(new ContractPartyResponse(true, PartyRole.LENDER, ContractStatus.WAITING_PEER, false));
+        assertThat(service.getParty(CONTRACT_ID, BORROWER))
+                .isEqualTo(new ContractPartyResponse(true, PartyRole.BORROWER, ContractStatus.WAITING_PEER, false));
+    }
+
+    @Test
+    void 당사자가_아니면_송금이_끝난_계약이라도_상태와_송금_여부를_주지_않는다() {
+        set(contract, "status", ContractStatus.REPAYING);
+
+        assertThat(service.getParty(CONTRACT_ID, 3L))
+                .isEqualTo(new ContractPartyResponse(false, null, null, false));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ContractStatus.class, names = {"REPAYING", "COMPLETED"})
+    void 상환_중과_완납만_송금이_끝난_것이다(ContractStatus status) {
+        set(contract, "status", status);
+
+        assertThat(service.getParty(CONTRACT_ID, LENDER).disbursed()).isTrue();
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ContractStatus.class, names = {"REPAYING", "COMPLETED"}, mode = EnumSource.Mode.EXCLUDE)
+    void 보내는_중을_포함한_나머지_상태는_송금이_끝나지_않은_것이다(ContractStatus status) {
+        set(contract, "status", status);
+
+        var party = service.getParty(CONTRACT_ID, LENDER);
+
+        assertThat(party.status()).isEqualTo(status);
+        assertThat(party.disbursed()).isFalse();
     }
 
     private ContractDetailResponse detailFor(Long userId) {
