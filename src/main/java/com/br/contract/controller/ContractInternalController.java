@@ -1,5 +1,6 @@
 package com.br.contract.controller;
 
+import com.br.contract.dto.ActiveContractsResponse;
 import com.br.contract.dto.ContractPartyResponse;
 import com.br.contract.service.ContractQueryService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -23,6 +24,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class ContractInternalController {
 
     private final ContractQueryService contractQueryService;
+
+    @Operation(summary = "INT-CTR-01 / F-USR-10 탈퇴를 막는 끝나지 않은 계약")
+    @GetMapping("/users/{userId}/active-contracts")
+    public ActiveContractsResponse getActiveContracts(@PathVariable Long userId) {
+        return contractQueryService.getActiveContracts(userId);
+    }
 
     @Operation(summary = "INT-CTR-02 / F-CTR-21, F-CTR-01 당사자와 상태 확인")
     @GetMapping("/contracts/{contractId}/parties")

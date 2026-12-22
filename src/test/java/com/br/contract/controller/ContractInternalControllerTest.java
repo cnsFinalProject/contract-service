@@ -10,11 +10,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.br.common.error.BusinessException;
 import com.br.common.error.GlobalExceptionHandler;
 import com.br.common.web.ServiceTokenInterceptor;
+import com.br.contract.dto.ActiveContractsResponse;
 import com.br.contract.dto.ContractPartyResponse;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.PartyRole;
 import com.br.contract.service.ContractErrorCode;
 import com.br.contract.service.ContractQueryService;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -92,7 +94,52 @@ class ContractInternalControllerTest {
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
     }
 
+    @Test
+    void 끝나지_않은_계약을_명세의_필드_이름으로_준다() throws Exception {
+        when(service.getActiveContracts(1L)).thenReturn(new ActiveContractsResponse(2, List.of(
+                new ActiveContractsResponse.Item(10L, "BR-2026-0001", ContractStatus.REPAYING),
+                new ActiveContractsResponse.Item(11L, null, ContractStatus.NEGOTIATING))));
+
+        mockMvc.perform(activeContracts("1").header(ServiceTokenInterceptor.HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(2))
+                .andExpect(jsonPath("$.contracts[0].contractId").value(10))
+                .andExpect(jsonPath("$.contracts[0].contractNo").value("BR-2026-0001"))
+                .andExpect(jsonPath("$.contracts[0].status").value("REPAYING"))
+                .andExpect(jsonPath("$.contracts[1].contractNo").isEmpty());
+    }
+
+    @Test
+    void 끝나지_않은_계약이_없으면_count_0과_빈_목록을_준다() throws Exception {
+        when(service.getActiveContracts(1L)).thenReturn(new ActiveContractsResponse(0, List.of()));
+
+        mockMvc.perform(activeContracts("1").header(ServiceTokenInterceptor.HEADER, TOKEN))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(0))
+                .andExpect(jsonPath("$.contracts").isArray())
+                .andExpect(jsonPath("$.contracts").isEmpty());
+    }
+
+    @Test
+    void 탈퇴_확인도_서비스_토큰이_없으면_401이다() throws Exception {
+        mockMvc.perform(activeContracts("1"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void 탈퇴_확인의_userId가_숫자가_아니면_400() throws Exception {
+        mockMvc.perform(activeContracts("abc").header(ServiceTokenInterceptor.HEADER, TOKEN))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
     private static MockHttpServletRequestBuilder parties(String contractId, String userId) {
         return get("/internal/contracts/{contractId}/parties", contractId).param("userId", userId);
+    }
+
+    private static MockHttpServletRequestBuilder activeContracts(String userId) {
+        return get("/internal/users/{userId}/active-contracts", userId);
     }
 }
