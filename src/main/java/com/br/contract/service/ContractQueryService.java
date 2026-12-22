@@ -3,11 +3,13 @@ package com.br.contract.service;
 import com.br.common.error.BusinessException;
 import com.br.common.error.CommonErrorCode;
 import com.br.common.page.CursorPage;
+import com.br.contract.dto.ActiveContractsResponse;
 import com.br.contract.dto.ClosedType;
 import com.br.contract.dto.ContractCardResponse;
 import com.br.contract.dto.ContractDetailResponse;
 import com.br.contract.dto.ContractListRequest;
 import com.br.contract.dto.ContractListResponse;
+import com.br.contract.dto.ContractPartyResponse;
 import com.br.contract.dto.ContractScope;
 import com.br.contract.dto.MyAction;
 import com.br.contract.entity.ConnectMethod;
@@ -180,6 +182,30 @@ public class ContractQueryService {
                 .closedAt(closedAt(contract, end))
                 .offersPurgeAt(status == ContractStatus.ENDED ? end.getCreatedAt().plus(OFFERS_KEEP) : null)
                 .build();
+    }
+
+    /** INT-CTR-02. 당사자가 아닌 것은 오류가 아니라 정상 응답이다. 막을지는 부르는 서비스가 정한다 */
+    @Transactional(readOnly = true)
+    public ContractPartyResponse getParty(Long contractId, Long userId) {
+        Contract contract = contractRepository.findById(contractId)
+                .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
+        PartyRole role = contract.roleOf(userId);
+        if (role == null) {
+            return new ContractPartyResponse(false, null, null, false);
+        }
+        ContractStatus status = contract.getStatus();
+        boolean disbursed = status == ContractStatus.REPAYING || status == ContractStatus.COMPLETED;
+        return new ContractPartyResponse(true, role, status, disbursed);
+    }
+
+    /** INT-CTR-01. 홈 목록(API-CTR-01 scope=ACTIVE)과 같은 상태 범위를 개수 제한 없이 준다 */
+    @Transactional(readOnly = true)
+    public ActiveContractsResponse getActiveContracts(Long userId) {
+        List<ActiveContractsResponse.Item> contracts = contractRepository
+                .findActive(userId, ACTIVE_STATUSES, null, null, Limit.unlimited()).stream()
+                .map(c -> new ActiveContractsResponse.Item(c.getId(), c.getContractNo(), c.getStatus()))
+                .toList();
+        return new ActiveContractsResponse(contracts.size(), contracts);
     }
 
     /** 안전 확인에서 멈춘 것은 멈춘 본인에게만 알린다. 상대에게는 흔한 종료와 구분되지 않게 QUIT으로 준다 */

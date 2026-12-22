@@ -7,6 +7,7 @@ import static org.mockito.Mockito.verify;
 
 import com.br.common.error.BusinessException;
 import com.br.common.error.CommonErrorCode;
+import com.br.contract.dto.ActiveContractsResponse;
 import com.br.contract.dto.ClosedType;
 import com.br.contract.dto.ContractCardResponse;
 import com.br.contract.dto.ContractListRequest;
@@ -39,7 +40,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.data.domain.Limit;
 import org.springframework.test.util.ReflectionTestUtils;
 
-/** API-CTR-01 */
+/** API-CTR-01, INT-CTR-01 */
 @ExtendWith(MockitoExtension.class)
 class ContractQueryServiceListTest {
 
@@ -183,6 +184,29 @@ class ContractQueryServiceListTest {
                 .containsExactly(EndReason.QUIT, EndReason.SAFETY_STOP);
         assertThat(items).extracting(ContractCardResponse::closedAt).containsOnly(TIME);
         assertThat(items).extracting(ContractCardResponse::myAction).containsOnly(MyAction.NONE);
+    }
+
+    @Test
+    void 탈퇴_확인은_완납을_뺀_끝나지_않은_계약을_개수_제한_없이_읽는다() {
+        given(contractRepository.findActive(ME, ACTIVE, null, null, Limit.unlimited())).willReturn(List.of(
+                agreed(contract(11L, ContractStatus.REPAYING)), contract(10L, ContractStatus.WAITING_PEER)));
+
+        var active = service.getActiveContracts(ME);
+
+        assertThat(active.count()).isEqualTo(2);
+        assertThat(active.contracts()).containsExactly(
+                new ActiveContractsResponse.Item(11L, "TEST-11", ContractStatus.REPAYING),
+                new ActiveContractsResponse.Item(10L, null, ContractStatus.WAITING_PEER));
+    }
+
+    @Test
+    void 탈퇴_확인에서_끝나지_않은_계약이_없으면_count가_0이다() {
+        given(contractRepository.findActive(ME, ACTIVE, null, null, Limit.unlimited())).willReturn(List.of());
+
+        var active = service.getActiveContracts(ME);
+
+        assertThat(active.count()).isZero();
+        assertThat(active.contracts()).isEmpty();
     }
 
     private static ContractListRequest active(Boolean includeCompleted, String cursor, Integer size) {
