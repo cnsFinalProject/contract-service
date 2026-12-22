@@ -7,49 +7,49 @@
 ALTER TABLE tb_ctpt_lnkg_t
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER cfmtn_dt,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_ctpt_lnkg_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_ctpt_lnkg_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_ctpt_idnty_l
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER rspns_dt,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
   ADD COLUMN mdfcn_dt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시' AFTER last_mdfr_id,
-  ADD CONSTRAINT ck_ctpt_idnty_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_ctpt_idnty_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 UPDATE tb_ctpt_idnty_l SET mdfcn_dt = crt_dt;
 
 ALTER TABLE tb_rmte_sign_dmnd_t
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER end_dt,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_rmte_sign_dmnd_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_rmte_sign_dmnd_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_qrcd_issu_l
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER expry_dt,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_qrcd_issu_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_qrcd_issu_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_ftf_rcd_l
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER rcd_hash,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
   ADD COLUMN mdfcn_dt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시' AFTER last_mdfr_id,
-  ADD CONSTRAINT ck_ftf_rcd_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_ftf_rcd_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 UPDATE tb_ftf_rcd_l SET mdfcn_dt = crt_dt;
 
 ALTER TABLE tb_ctrt_m
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER ver,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_ctrt_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_ctrt_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_ctrt_prp_d
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER acpt_flag,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_ctrt_prp_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_ctrt_prp_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_prp_inst_d
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER prn_amt,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
   ADD COLUMN mdfcn_dt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시' AFTER last_mdfr_id,
-  ADD CONSTRAINT ck_prp_inst_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_prp_inst_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 UPDATE tb_prp_inst_d SET mdfcn_dt = crt_dt;
 
@@ -57,7 +57,7 @@ ALTER TABLE tb_ctrt_ver_d
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER doc_hash,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
   ADD COLUMN mdfcn_dt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시' AFTER last_mdfr_id,
-  ADD CONSTRAINT ck_ctrt_ver_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_ctrt_ver_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 UPDATE tb_ctrt_ver_d SET mdfcn_dt = crt_dt;
 
@@ -65,7 +65,7 @@ ALTER TABLE tb_sign_d
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER istr_info_cn,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
   ADD COLUMN mdfcn_dt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시' AFTER last_mdfr_id,
-  ADD CONSTRAINT ck_sign_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_sign_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 UPDATE tb_sign_d SET mdfcn_dt = crt_dt;
 
@@ -73,42 +73,42 @@ ALTER TABLE tb_sfty_idnty_l
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER rslt_cd,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
   ADD COLUMN mdfcn_dt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시' AFTER last_mdfr_id,
-  ADD CONSTRAINT ck_sfty_idnty_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_sfty_idnty_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 UPDATE tb_sfty_idnty_l SET mdfcn_dt = crt_dt;
 
 ALTER TABLE tb_chg_bndl_t
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER end_dt,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_chg_bndl_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_chg_bndl_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_chg_dmnd_t
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER opn_key,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER prcs_dt,
-  ADD CONSTRAINT ck_chg_dmnd_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_chg_dmnd_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_rtrcn_dmnd_t
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER opn_key,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
-  ADD CONSTRAINT ck_rtrcn_dmnd_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_rtrcn_dmnd_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_ctrt_stts_hstry_l
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER bss_evt_id,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
   ADD COLUMN mdfcn_dt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시' AFTER last_mdfr_id,
-  ADD CONSTRAINT ck_ctrt_stts_hstry_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_ctrt_stts_hstry_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 UPDATE tb_ctrt_stts_hstry_l SET mdfcn_dt = crt_dt;
 
 ALTER TABLE tb_otbx_evt_t
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER stts_cd,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER pstg_dt,
-  ADD CONSTRAINT ck_otbx_evt_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_otbx_evt_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 ALTER TABLE tb_prcs_evt_l
   ADD COLUMN frst_rgtr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최초등록자아이디' AFTER prcs_dt,
   ADD COLUMN last_mdfr_id VARCHAR(50) NOT NULL DEFAULT 'SVC:contract-service' COMMENT '최종수정자아이디' AFTER crt_dt,
   ADD COLUMN mdfcn_dt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3) COMMENT '수정일시' AFTER last_mdfr_id,
-  ADD CONSTRAINT ck_prcs_evt_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)$');
+  ADD CONSTRAINT ck_prcs_evt_rgtr CHECK (frst_rgtr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z' AND last_mdfr_id REGEXP '(?-i)^(MBR:[1-9][0-9]*|OPTR:[1-9][0-9]*|SVC:[a-z]+(-[a-z]+)*-service)\\z');
 
 UPDATE tb_prcs_evt_l SET mdfcn_dt = crt_dt;
