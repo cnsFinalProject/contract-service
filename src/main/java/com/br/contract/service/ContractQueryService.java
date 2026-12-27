@@ -141,7 +141,7 @@ public class ContractQueryService {
 
     /** API-CTR-02 */
     @Transactional(readOnly = true)
-    public ContractDetailResponse getDetail(Long contractId, Long userId) {
+    public Detail getDetail(Long contractId, Long userId) {
         Contract contract = contractRepository.findById(contractId)
                 .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
         PartyRole myRole = contract.roleOf(userId);
@@ -159,7 +159,7 @@ public class ContractQueryService {
         // 서명이 끝난 뒤의 취소는 "연결이나 협상이 끝난" 것이 아니다
         boolean endedBeforeSigned = end != null && concludedAt == null;
 
-        return ContractDetailResponse.builder()
+        ContractDetailResponse response = ContractDetailResponse.builder()
                 .contractId(contract.getId())
                 .contractNo(contract.getContractNo())
                 .method(link.getMethod())
@@ -181,6 +181,18 @@ public class ContractQueryService {
                 .closedAt(closedAt(contract, end))
                 .offersPurgeAt(status == ContractStatus.ENDED ? end.getCreatedAt().plus(OFFERS_KEEP) : null)
                 .build();
+        // TODO(3.3.2.2 초대): 받기 전에는 이름 일부만 준다. 그 전까지는 상대를 주지 않는다
+        Long peerId = status == ContractStatus.WAITING_PEER ? null
+                : myRole == PartyRole.LENDER ? contract.getBorrowerId() : contract.getLenderId();
+        return new Detail(response, peerId);
+    }
+
+    /**
+     * 상대 정보를 뺀 계약 상세. 상대 정보는 트랜잭션이 끝난 뒤 ContractDetailService가 채운다.
+     *
+     * @param peerId 상대가 아직 없으면 null
+     */
+    public record Detail(ContractDetailResponse response, Long peerId) {
     }
 
     /** INT-CTR-02. 당사자가 아닌 것은 오류가 아니라 정상 응답이다. 막을지는 부르는 서비스가 정한다 */

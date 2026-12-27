@@ -300,8 +300,28 @@ class ContractQueryServiceTest {
         assertThat(party.disbursed()).isFalse();
     }
 
+    @Test
+    void 연결된_뒤에는_두_사람이_서로의_상대다() {
+        changeStatus(ContractStatus.PEER_JOINED, BORROWER, 1);
+
+        assertThat(service.getDetail(CONTRACT_ID, LENDER).peerId()).isEqualTo(BORROWER);
+        assertThat(service.getDetail(CONTRACT_ID, BORROWER).peerId()).isEqualTo(LENDER);
+    }
+
+    @Test
+    void 상대가_들어오기_전에는_상대가_없다() {
+        // 초대는 받기 전에도 상대가 정해져 있다
+        assertThat(service.getDetail(CONTRACT_ID, LENDER).peerId()).isNull();
+        set(contract, "borrowerId", null);
+        assertThat(service.getDetail(CONTRACT_ID, LENDER).peerId()).isNull();
+
+        // QR 화면을 닫아 상대 없이 끝난 계약
+        end(ContractStatus.CANCELLED, EndReason.CONNECT_CANCELLED, LENDER, 1);
+        assertThat(service.getDetail(CONTRACT_ID, LENDER).peerId()).isNull();
+    }
+
     private ContractDetailResponse detailFor(Long userId) {
-        return service.getDetail(CONTRACT_ID, userId);
+        return service.getDetail(CONTRACT_ID, userId).response();
     }
 
     private void assertRejected(Long contractId, Long userId, ErrorCode expected) {

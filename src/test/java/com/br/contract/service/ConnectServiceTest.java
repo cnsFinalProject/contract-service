@@ -80,7 +80,7 @@ class ConnectServiceTest {
         given(connectTransaction.scan(CONTRACT_ID, "token", USER)).willReturn(joinedAt);
 
         assertThat(service.scan("token", USER)).isEqualTo(new ScanResponse(
-                CONTRACT_ID, new PeerResponse("가짜이름", "1999.03.**", "010-****-5678"), joinedAt));
+                CONTRACT_ID, new PeerResponse("가짜이름", null, "1999.03.**", null, "010-****-5678"), joinedAt));
     }
 
     @Test
@@ -88,7 +88,7 @@ class ConnectServiceTest {
         given(connectTransaction.findContractToScan("token", USER)).willReturn(contract());
         given(userClient.getSummary(LENDER)).willReturn(new UserSummaryResponse(null, null, null, null));
 
-        assertThat(service.scan("token", USER).peer()).isEqualTo(new PeerResponse(null, null, null));
+        assertThat(service.scan("token", USER).peer()).isEqualTo(new PeerResponse(null, null, null, null, null));
     }
 
     @Test

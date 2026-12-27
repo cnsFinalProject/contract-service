@@ -47,7 +47,7 @@ public class ConnectService {
      */
     public ScanResponse scan(String token, Long userId) {
         Contract contract = connectTransaction.findContractToScan(token, userId);
-        PeerResponse lender = PeerResponse.from(userClient.getSummary(contract.getLenderId()));
+        PeerResponse lender = PeerResponse.forScan(userClient.getSummary(contract.getLenderId()));
         Instant joinedAt = connectTransaction.scan(contract.getId(), token, userId);
         return new ScanResponse(contract.getId(), lender, joinedAt);
     }

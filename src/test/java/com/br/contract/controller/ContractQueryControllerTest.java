@@ -22,6 +22,7 @@ import com.br.contract.dto.MyAction;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.PartyRole;
+import com.br.contract.service.ContractDetailService;
 import com.br.contract.service.ContractErrorCode;
 import com.br.contract.service.ContractQueryService;
 import java.time.Instant;
@@ -40,15 +41,16 @@ class ContractQueryControllerTest {
     private static final long USER_ID = 1L;
 
     private final ContractQueryService service = mock(ContractQueryService.class);
+    private final ContractDetailService detailService = mock(ContractDetailService.class);
     private final MockMvc mockMvc = MockMvcBuilders
-            .standaloneSetup(new ContractQueryController(service))
+            .standaloneSetup(new ContractQueryController(service, detailService))
             .setControllerAdvice(new GlobalExceptionHandler())
             .setCustomArgumentResolvers(new CurrentUserArgumentResolver())
             .build();
 
     @Test
     void 상세를_봉투_없이_주고_시각은_ISO_문자열이다() throws Exception {
-        when(service.getDetail(CONTRACT_ID, USER_ID)).thenReturn(ContractDetailResponse.builder()
+        when(detailService.getDetail(CONTRACT_ID, USER_ID)).thenReturn(ContractDetailResponse.builder()
                 .contractId(CONTRACT_ID)
                 .method(ConnectMethod.QR)
                 .status(ContractStatus.WAITING_PEER)
@@ -70,7 +72,7 @@ class ContractQueryControllerTest {
 
     @Test
     void 당사자가_아니면_403_NOT_PARTY() throws Exception {
-        when(service.getDetail(CONTRACT_ID, USER_ID)).thenThrow(new BusinessException(CommonErrorCode.NOT_PARTY));
+        when(detailService.getDetail(CONTRACT_ID, USER_ID)).thenThrow(new BusinessException(CommonErrorCode.NOT_PARTY));
 
         getDetail("10")
                 .andExpect(status().isForbidden())
@@ -80,7 +82,7 @@ class ContractQueryControllerTest {
 
     @Test
     void 없는_계약이면_404_CONTRACT_NOT_FOUND() throws Exception {
-        when(service.getDetail(CONTRACT_ID, USER_ID))
+        when(detailService.getDetail(CONTRACT_ID, USER_ID))
                 .thenThrow(new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
 
         getDetail("10")

@@ -9,7 +9,6 @@ import lombok.Builder;
 
 /**
  * 계약 상세(API ContractDetail). 명세의 나머지 필드는 그 값을 만드는 기능에서 더한다.
- * TODO(3.2.6.1 뒤): peer
  * TODO(3.3.3 협상): turnRole, turnExpiresAt, latestOffer, counterRemaining
  * TODO(3.3.4 서명): checks, mySafetyCheck, document
  * TODO(취소, 변경): pendingCancel, pendingChange, changeLimits
@@ -17,6 +16,7 @@ import lombok.Builder;
  * @param contractNo    합의 전이면 null
  * @param endReason     끝난 이유. 진행 중이면 null. 상대가 안전 확인에서 멈췄으면(SAFETY_STOP) QUIT으로 준다
  * @param version       협상 차례 대조용
+ * @param peer          상대가 아직 없으면 null
  * @param firstWithPeer 두 사람 사이에 돈이 오간 다른 계약이 없으면 true
  * @param concludedAt   두 사람 서명이 끝난 시각
  * @param disburseDueAt 송금 기한(concludedAt + 24시간)
@@ -28,7 +28,7 @@ import lombok.Builder;
  * @param closedAt      계약이 끝난 시각(완납, 취소, 종료). 진행 중이면 null
  * @param offersPurgeAt 협상 기록을 지우는 시각(ENDED + 30일)
  */
-@Builder
+@Builder(toBuilder = true)
 public record ContractDetailResponse(
         Long contractId,
         String contractNo,
@@ -38,6 +38,7 @@ public record ContractDetailResponse(
         PartyRole myRole,
         MyAction myAction,
         int version,
+        PeerResponse peer,
         boolean firstWithPeer,
         Instant concludedAt,
         Instant disburseDueAt,
