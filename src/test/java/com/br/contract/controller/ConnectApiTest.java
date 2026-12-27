@@ -13,6 +13,8 @@ import com.br.common.web.GatewayHeaders;
 import com.br.contract.TestcontainersConfiguration;
 import com.br.contract.client.UserClient;
 import com.br.contract.dto.UserSummaryResponse;
+import com.br.contract.entity.PartyRole;
+import com.br.contract.service.ConnectTransaction;
 import com.jayway.jsonpath.JsonPath;
 import java.time.LocalDate;
 import org.junit.jupiter.api.AfterEach;
@@ -51,6 +53,9 @@ class ConnectApiTest {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private ConnectTransaction connectTransaction;
+
     @MockitoBean
     private UserClient userClient;
 
@@ -67,7 +72,7 @@ class ConnectApiTest {
     @AfterEach
     void 만든_행을_지운다() {
         for (String table : new String[] {"tb_otbx_evt_t", "tb_ctrt_stts_hstry_l", "tb_ctrt_m", "tb_ftf_rcd_l",
-                "tb_ctpt_idnty_l", "tb_qrcd_issu_l", "tb_ctpt_lnkg_t"}) {
+                "tb_ctpt_idnty_l", "tb_qrcd_issu_l", "tb_rmte_sign_dmnd_t", "tb_ctpt_lnkg_t"}) {
             jdbc.update("delete from " + table);
         }
     }
@@ -140,6 +145,40 @@ class ConnectApiTest {
     void 요청_값이_없거나_틀리면_400이다(String path, String body) throws Exception {
         call(LENDER, path, body).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void 초대는_받은_사람만_열고_보낸_사람은_상대의_이름_일부만_본다(CapturedOutput output) throws Exception {
+        // 초대 보내기(API-CTR-04 INVITE)는 아직 열지 않아 저장만 부른다
+        int contractId = connectTransaction.sendInvite(LENDER, PartyRole.LENDER, BORROWER, "가**")
+                .contractId().intValue();
+
+        detail(LENDER, contractId)
+                .andExpect(jsonPath("$.method").value("INVITE")).andExpect(jsonPath("$.myAction").value("WAIT_PEER"))
+                .andExpect(jsonPath("$.peer.name").value("가**")).andExpect(jsonPath("$.peer.loginId").value("fake2"))
+                .andExpect(jsonPath("$.peer.phoneMasked").doesNotExist())
+                .andExpect(jsonPath("$.peer.birthDateMasked").doesNotExist())
+                .andExpect(jsonPath("$.expiresAt").exists());
+        invite(LENDER, contractId).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("NOT_INVITEE"));
+
+        invite(BORROWER, contractId).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$.creator.name").value("가짜1"))
+                .andExpect(jsonPath("$.creator.phoneMasked").value("010-****-5678"))
+                .andExpect(jsonPath("$.creator.loginId").doesNotExist())
+                .andExpect(jsonPath("$.creator.birthDateMasked").doesNotExist())
+                .andExpect(jsonPath("$.myRole").value("BORROWER")).andExpect(jsonPath("$.expiresAt").exists());
+
+        jdbc.update("update tb_rmte_sign_dmnd_t set expry_dt = date_sub(utc_timestamp(3), interval 1 second)");
+        invite(BORROWER, contractId).andExpect(status().isGone())
+                .andExpect(jsonPath("$.code").value("INVITE_EXPIRED"));
+        assertThat(output).doesNotContain("fake2", "가짜", "가**");
+    }
+
+    private ResultActions invite(long userId, int contractId) throws Exception {
+        return mockMvc.perform(get("/api/v1/contracts/" + contractId + "/invite")
+                .header(GatewayHeaders.USER_ID, userId).header(GatewayHeaders.USER_ROLE, "USER"));
     }
 
     private ResultActions detail(long userId, int contractId) throws Exception {
