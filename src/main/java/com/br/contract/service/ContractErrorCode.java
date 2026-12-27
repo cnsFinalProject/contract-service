@@ -6,7 +6,9 @@ import org.springframework.http.HttpStatus;
 /** contract 전용 오류 코드. 이름과 HTTP 상태는 API 명세 오류 코드 탭을 따른다 */
 public enum ContractErrorCode implements ErrorCode {
 
-    CONTRACT_NOT_FOUND(HttpStatus.NOT_FOUND, "약속을 찾을 수 없어요.");
+    CONTRACT_NOT_FOUND(HttpStatus.NOT_FOUND, "약속을 찾을 수 없어요."),
+    ROLE_NOT_ALLOWED(HttpStatus.FORBIDDEN, "지금 역할로는 할 수 없어요."),
+    JOIN_EXPIRED(HttpStatus.CONFLICT, "시간이 지난 QR이에요. 새 QR로 다시 연결해 주세요.");
 
     private final HttpStatus status;
     private final String message;

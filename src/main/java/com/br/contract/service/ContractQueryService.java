@@ -45,7 +45,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ContractQueryService {
 
-    private static final Duration CONNECT_TTL = Duration.ofMinutes(3);
     private static final Duration DISBURSE_TTL = Duration.ofHours(24);
     private static final Duration OFFERS_KEEP = Duration.ofDays(30);
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
@@ -245,11 +244,11 @@ public class ContractQueryService {
         };
     }
 
-    /** 초대는 저장된 만료 시각, QR은 처음 연 때부터 3분이다. QR을 찍어도 늘어나지 않는다 */
+    /** 초대는 저장된 만료 시각, QR은 처음 연 때부터 3분이다 */
     private Instant expiresAt(PeerLink link) {
         return link.getMethod() == ConnectMethod.INVITE
                 ? inviteRepository.findFirstByLinkIdOrderByIdDesc(link.getId()).map(Invite::getExpiresAt).orElseThrow()
-                : link.getCreatedAt().plus(CONNECT_TTL);
+                : link.qrExpiresAt();
     }
 
     private static boolean isConnecting(ContractStatus status) {

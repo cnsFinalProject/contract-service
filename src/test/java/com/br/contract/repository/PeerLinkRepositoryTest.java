@@ -5,7 +5,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.br.contract.TestcontainersConfiguration;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.PartyRole;
+import com.br.contract.entity.PeerLink;
 import com.br.contract.entity.PeerLinkStatus;
+import jakarta.persistence.EntityManager;
+import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +25,9 @@ class PeerLinkRepositoryTest {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private EntityManager entityManager;
 
     @Test
     void 확인이_끝난_초대_연결을_읽는다() {
@@ -46,6 +52,22 @@ class PeerLinkRepositoryTest {
 
         assertThat(link.getMethod()).isEqualTo(ConnectMethod.QR);
         assertThat(link.getConnectedAt()).isNull();
+    }
+
+    @Test
+    void QR로_연_연결은_상대_없이_열려_있고_만료_시각은_다시_읽어도_같다() {
+        var opened = peerLinkRepository.saveAndFlush(PeerLink.openByQr(1L));
+        entityManager.clear();
+
+        var link = peerLinkRepository.findById(opened.getId()).orElseThrow();
+        assertThat(link.getRequesterId()).isEqualTo(1L);
+        assertThat(link.getRequesterRole()).isEqualTo(PartyRole.LENDER);
+        assertThat(link.getMethod()).isEqualTo(ConnectMethod.QR);
+        assertThat(link.getStatus()).isEqualTo(PeerLinkStatus.OPEN);
+        assertThat(link.getPeerId()).isNull();
+        assertThat(link.qrExpiresAt())
+                .isEqualTo(opened.qrExpiresAt())
+                .isEqualTo(link.getCreatedAt().plus(Duration.ofMinutes(3)));
     }
 
     @Test

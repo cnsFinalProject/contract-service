@@ -3,6 +3,8 @@ package com.br.contract.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.br.contract.TestcontainersConfiguration;
+import com.br.contract.entity.Contract;
+import com.br.contract.entity.PeerLink;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -24,6 +26,9 @@ class ContractRepositoryTest {
     private ContractRepository contractRepository;
 
     @Autowired
+    private PeerLinkRepository peerLinkRepository;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     private long contractId;
@@ -42,6 +47,23 @@ class ContractRepositoryTest {
         assertThat(contract.getStatus().name()).isEqualTo("SIGNING");
         assertThat(contract.getCreatedAt()).isNotNull();
         assertThat(contract.getUpdatedAt()).isNotNull();
+    }
+
+    @Test
+    void QR로_연_계약은_빌리는_사람과_조건_없이_상대를_기다린다() {
+        long linkId = peerLinkRepository.save(PeerLink.openByQr(ME)).getId();
+
+        long opened = contractRepository.saveAndFlush(Contract.openByQr(linkId, ME)).getId();
+
+        assertThat(jdbc.queryForMap("select * from tb_ctrt_m where sn = ?", opened))
+                .containsEntry("ctpt_lnkg_sn", linkId)
+                .containsEntry("crdtr_sn", ME)
+                .containsEntry("dbtr_sn", null)
+                .containsEntry("stts_cd", "WAITING_PEER")
+                .containsEntry("doc_no", null)
+                .containsEntry("prn_amt", null)
+                .containsEntry("inst_cnt", 1)
+                .containsEntry("ver", 0);
     }
 
     @ParameterizedTest
