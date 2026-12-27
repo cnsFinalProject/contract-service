@@ -83,7 +83,7 @@ class ContractDetailServiceTest {
                 .status(ContractStatus.NEGOTIATING).version(3).firstWithPeer(true)
                 .joinedAt(Instant.parse("2026-12-18T01:00:00Z")).build();
         given(contractQueryService.getDetail(CONTRACT_ID, USER))
-                .willReturn(new ContractQueryService.Detail(read, PEER));
+                .willReturn(new ContractQueryService.Detail(read, PEER, false));
         given(userClient.getSummary(PEER)).willReturn(summary());
 
         ContractDetailResponse detail = service.getDetail(CONTRACT_ID, USER);
@@ -111,13 +111,25 @@ class ContractDetailServiceTest {
         assertThatThrownBy(() -> service.getDetail(CONTRACT_ID, USER)).isInstanceOf(BusinessException.class);
     }
 
+    @Test
+    void 아직_수락하지_않은_초대_대상은_이름_일부와_아이디만_준다() {
+        given(contractQueryService.getDetail(CONTRACT_ID, USER)).willReturn(new ContractQueryService.Detail(
+                ContractDetailResponse.builder().contractId(CONTRACT_ID).status(ContractStatus.WAITING_PEER).build(),
+                PEER, true));
+        given(userClient.getSummary(PEER))
+                .willReturn(new UserSummaryResponse("가나다", BIRTH_DATE, "010-****-5678", "fake01"));
+
+        assertThat(service.getDetail(CONTRACT_ID, USER).peer())
+                .isEqualTo(new PeerResponse("가*다", "fake01", null, null, null));
+    }
+
     private void givenDetail(ContractStatus status, Long peerId) {
         givenDetail(status, null, peerId);
     }
 
     private void givenDetail(ContractStatus status, EndReason endReason, Long peerId) {
         given(contractQueryService.getDetail(CONTRACT_ID, USER)).willReturn(new ContractQueryService.Detail(
-                ContractDetailResponse.builder().contractId(CONTRACT_ID).status(status).endReason(endReason).build(), peerId));
+                ContractDetailResponse.builder().contractId(CONTRACT_ID).status(status).endReason(endReason).build(), peerId, false));
     }
 
     private static UserSummaryResponse summary() {

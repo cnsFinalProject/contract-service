@@ -1,5 +1,6 @@
 package com.br.contract.dto;
 
+import com.br.contract.util.NameMask;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 
@@ -35,6 +36,11 @@ public record PeerResponse(
     /** 초대받은 사람에게 보여 줄 보낸 사람(API-CTR-12). 이름과 휴대폰 일부만 준다 */
     public static PeerResponse forInvite(UserSummaryResponse sender) {
         return new PeerResponse(sender.name(), null, null, null, sender.phoneMasked());
+    }
+
+    /** 초대를 보낸 사람에게 보여 줄, 아직 수락하지 않은 상대. 이름은 일부만 준다 */
+    public static PeerResponse forInvitee(UserSummaryResponse invitee) {
+        return new PeerResponse(NameMask.mask(invitee.name()), invitee.loginId(), null, null, null);
     }
 
     private static String mask(LocalDate birthDate) {

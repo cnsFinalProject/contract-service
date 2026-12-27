@@ -320,6 +320,41 @@ class ContractQueryServiceTest {
         assertThat(service.getDetail(CONTRACT_ID, LENDER).peerId()).isNull();
     }
 
+    @Test
+    void 초대를_보내고_기다리는_동안의_상대는_초대_행의_받은_사람이다() {
+        set(contract, "borrowerId", null);
+        set(link, "method", ConnectMethod.INVITE);
+        Invite invite = entity(Invite.class);
+        set(invite, "receiverId", BORROWER);
+        set(invite, "expiresAt", OPENED_AT.plusSeconds(180));
+        given(inviteRepository.findFirstByLinkIdOrderByIdDesc(LINK_ID)).willReturn(Optional.of(invite));
+
+        ContractQueryService.Detail waiting = service.getDetail(CONTRACT_ID, LENDER);
+        assertThat(waiting.peerId()).isEqualTo(BORROWER);
+        assertThat(waiting.invitee()).isTrue();
+
+        // 거절하거나 거둬서 끝난 초대에는 상대가 없다
+        end(ContractStatus.CANCELLED, EndReason.INVITE_WITHDRAWN, LENDER, 1);
+        ContractQueryService.Detail closed = service.getDetail(CONTRACT_ID, LENDER);
+        assertThat(closed.peerId()).isNull();
+        assertThat(closed.invitee()).isFalse();
+    }
+
+    @ParameterizedTest
+    @EnumSource(PartyRole.class)
+    void 초대를_거절한_사람은_당사자가_아니어도_끝낸_사람의_역할로_나온다(PartyRole senderRole) {
+        boolean lender = senderRole == PartyRole.LENDER;
+        Long sender = lender ? LENDER : BORROWER;
+        Long receiver = lender ? BORROWER : LENDER;
+        set(contract, lender ? "borrowerId" : "lenderId", null);
+        set(link, "method", ConnectMethod.INVITE);
+        set(link, "requesterId", sender);
+        set(link, "requesterRole", senderRole);
+
+        end(ContractStatus.CANCELLED, EndReason.INVITE_DECLINED, receiver, 1);
+        assertThat(detailFor(sender).endedByRole()).isEqualTo(lender ? PartyRole.BORROWER : PartyRole.LENDER);
+    }
+
     private ContractDetailResponse detailFor(Long userId) {
         return service.getDetail(CONTRACT_ID, userId).response();
     }
