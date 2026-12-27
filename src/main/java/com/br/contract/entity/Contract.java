@@ -87,6 +87,20 @@ public class Contract extends BaseTimeEntity {
         return contract;
     }
 
+    /** 초대를 보낼 때 만드는 계약. 보낸 사람만 당사자이고, 받은 사람은 수락할 때 채운다 */
+    public static Contract openByInvite(Long linkId, Long senderId, PartyRole senderRole) {
+        Contract contract = new Contract();
+        contract.linkId = linkId;
+        if (senderRole == PartyRole.LENDER) {
+            contract.lenderId = senderId;
+        } else {
+            contract.borrowerId = senderId;
+        }
+        contract.status = ContractStatus.WAITING_PEER;
+        contract.installmentCount = 1;
+        return contract;
+    }
+
     /** 이 사람이 맡은 역할. 당사자가 아니면 null */
     public PartyRole roleOf(Long userId) {
         if (userId.equals(lenderId)) {
