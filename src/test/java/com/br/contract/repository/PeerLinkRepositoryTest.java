@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.br.contract.TestcontainersConfiguration;
 import com.br.contract.entity.ConnectMethod;
+import com.br.contract.entity.PartyRole;
+import com.br.contract.entity.PeerLinkStatus;
 import java.time.Instant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +46,64 @@ class PeerLinkRepositoryTest {
 
         assertThat(link.getMethod()).isEqualTo(ConnectMethod.QR);
         assertThat(link.getConnectedAt()).isNull();
+    }
+
+    @Test
+    void 상대가_찍으면_상대가_채워지고_두_사람이_확인하면_시각이_남는다() {
+        long linkId = insertOpenLink();
+        Instant connectedAt = Instant.parse("2026-12-27T01:02:03.456Z");
+
+        assertThat(peerLinkRepository.pair(linkId, 2L, "MBR:2")).isEqualTo(1);
+
+        var paired = peerLinkRepository.findById(linkId).orElseThrow();
+        assertThat(paired.getRequesterRole()).isEqualTo(PartyRole.LENDER);
+        assertThat(paired.getStatus()).isEqualTo(PeerLinkStatus.PAIRED);
+        assertThat(paired.getPeerId()).isEqualTo(2L);
+        assertThat(paired.getUpdatedBy()).isEqualTo("MBR:2");
+
+        assertThat(peerLinkRepository.confirm(linkId, connectedAt, "MBR:1")).isEqualTo(1);
+
+        var confirmed = peerLinkRepository.findById(linkId).orElseThrow();
+        assertThat(confirmed.getStatus()).isEqualTo(PeerLinkStatus.CONFIRMED);
+        assertThat(confirmed.getConnectedAt()).isEqualTo(connectedAt);
+        assertThat(confirmed.getUpdatedBy()).isEqualTo("MBR:1");
+    }
+
+    @Test
+    void 상대가_찍기_전에도_찍은_뒤에도_끊을_수_있다() {
+        long open = insertOpenLink();
+        long paired = insertOpenLink();
+        peerLinkRepository.pair(paired, 2L, "MBR:2");
+
+        assertThat(peerLinkRepository.close(open, PeerLinkStatus.CANCELLED, "MBR:1")).isEqualTo(1);
+        assertThat(peerLinkRepository.close(paired, PeerLinkStatus.REJECTED, "MBR:1")).isEqualTo(1);
+
+        assertThat(peerLinkRepository.findById(open).orElseThrow().getStatus()).isEqualTo(PeerLinkStatus.CANCELLED);
+        var rejected = peerLinkRepository.findById(paired).orElseThrow();
+        assertThat(rejected.getStatus()).isEqualTo(PeerLinkStatus.REJECTED);
+        assertThat(rejected.getUpdatedBy()).isEqualTo("MBR:1");
+    }
+
+    @Test
+    void 순서에_맞지_않으면_바뀌지_않는다() {
+        long linkId = insertOpenLink();
+        assertThat(peerLinkRepository.confirm(linkId, Instant.now(), "MBR:1")).isZero();
+
+        peerLinkRepository.pair(linkId, 2L, "MBR:2");
+        assertThat(peerLinkRepository.pair(linkId, 3L, "MBR:3")).isZero();
+
+        peerLinkRepository.confirm(linkId, Instant.now(), "MBR:1");
+        assertThat(peerLinkRepository.close(linkId, PeerLinkStatus.CANCELLED, "MBR:1")).isZero();
+
+        var link = peerLinkRepository.findById(linkId).orElseThrow();
+        assertThat(link.getStatus()).isEqualTo(PeerLinkStatus.CONFIRMED);
+        assertThat(link.getPeerId()).isEqualTo(2L);
+    }
+
+    private long insertOpenLink() {
+        jdbc.update("insert into tb_ctpt_lnkg_t (rqstr_sn, rqstr_role_cd, mth_cd, stts_cd)"
+                + " values (1, 'LENDER', 'QR', 'OPEN')");
+        return lastInsertId();
     }
 
     private long lastInsertId() {

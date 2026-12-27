@@ -71,7 +71,7 @@ public class Contract extends BaseTimeEntity {
     @Column(name = "rtrcn_dt")
     private Instant cancelledAt;
 
-    /** API ContractDetail.version. @Version으로 쓸지는 연결 취소(3.3.2, API-CTR-10)에서 정한다 */
+    /** API ContractDetail.version. 상태를 바꾸는 UPDATE 문이 1씩 올린다. @Version은 쓰지 않는다 */
     @Column(name = "ver")
     private int version;
 
