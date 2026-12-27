@@ -14,6 +14,7 @@ import com.br.common.error.ErrorCode;
 import com.br.contract.client.UserClient;
 import com.br.contract.dto.CancelConnectRequest;
 import com.br.contract.dto.CancelConnectResponse;
+import com.br.contract.dto.InviteResponse;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
 import com.br.contract.dto.PeerResponse;
@@ -69,6 +70,29 @@ class ConnectServiceTest {
     @EnumSource(PartyRole.class)
     void 초대는_아직_받지_않는다(PartyRole role) {
         assertRejected(new JoinRequest(ConnectMethod.INVITE, role), CommonErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    void 초대를_열_때는_보낸_사람_정보를_받은_뒤에_열었다고_남긴다() {
+        Instant expiresAt = Instant.parse("2026-12-27T01:03:00Z");
+        given(connectTransaction.findInviteSender(CONTRACT_ID, USER)).willReturn(LENDER);
+        given(userClient.getSummary(LENDER))
+                .willReturn(new UserSummaryResponse("가짜이름", LocalDate.of(1999, 3, 5), "010-****-5678", "fake01"));
+        given(connectTransaction.openInvite(CONTRACT_ID, USER))
+                .willReturn(new ConnectTransaction.OpenedInvite(PartyRole.BORROWER, expiresAt));
+
+        // 보낸 사람은 이름과 휴대폰 일부만 준다
+        assertThat(service.getInvite(CONTRACT_ID, USER)).isEqualTo(new InviteResponse(
+                new PeerResponse("가짜이름", null, null, null, "010-****-5678"), PartyRole.BORROWER, expiresAt));
+    }
+
+    @Test
+    void 보낸_사람_정보를_받지_못하면_초대를_열었다고_남기지_않는다() {
+        given(connectTransaction.findInviteSender(CONTRACT_ID, USER)).willReturn(LENDER);
+        given(userClient.getSummary(LENDER)).willThrow(new BusinessException(CommonErrorCode.UPSTREAM_UNAVAILABLE));
+
+        assertThatThrownBy(() -> service.getInvite(CONTRACT_ID, USER)).isInstanceOf(BusinessException.class);
+        verify(connectTransaction, never()).openInvite(any(), any());
     }
 
     @Test

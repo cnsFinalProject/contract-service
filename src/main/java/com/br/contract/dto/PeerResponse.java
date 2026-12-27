@@ -32,6 +32,11 @@ public record PeerResponse(
         return new PeerResponse(user.name(), null, null, null, null);
     }
 
+    /** 초대받은 사람에게 보여 줄 보낸 사람(API-CTR-12). 이름과 휴대폰 일부만 준다 */
+    public static PeerResponse forInvite(UserSummaryResponse sender) {
+        return new PeerResponse(sender.name(), null, null, null, sender.phoneMasked());
+    }
+
     private static String mask(LocalDate birthDate) {
         return birthDate == null ? null : birthDate.format(BIRTH_DATE_MASKED);
     }

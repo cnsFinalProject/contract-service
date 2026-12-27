@@ -5,6 +5,7 @@ import com.br.common.error.CommonErrorCode;
 import com.br.contract.client.UserClient;
 import com.br.contract.dto.CancelConnectRequest;
 import com.br.contract.dto.CancelConnectResponse;
+import com.br.contract.dto.InviteResponse;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
 import com.br.contract.dto.PeerResponse;
@@ -25,7 +26,11 @@ public class ConnectService {
     private final ConnectTransaction connectTransaction;
     private final UserClient userClient;
 
-    /** API-CTR-04. TODO(3.3.2.2): 초대(INVITE)를 받는다 */
+    /**
+     * API-CTR-04.
+     * TODO(3.3.2.2): 초대(INVITE)를 받는다. 아이디가 로그에 남지 않게 고친 common으로 올린 뒤에 더한다. 저장은 sendInvite에 있다.
+     * 거두기나 만료 작업(3.3.8)보다 먼저 열지 않는다. 답이 없는 초대를 끝낼 방법이 없어진다
+     */
     public JoinResponse join(Long userId, JoinRequest request) {
         if (request.method() != ConnectMethod.QR) {
             throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
@@ -50,6 +55,17 @@ public class ConnectService {
         PeerResponse lender = PeerResponse.forScan(userClient.getSummary(contract.getLenderId()));
         Instant joinedAt = connectTransaction.scan(contract.getId(), token, userId);
         return new ScanResponse(contract.getId(), lender, joinedAt);
+    }
+
+    /**
+     * API-CTR-12. 볼 수 있는 초대인지 먼저 보고, 보낸 사람 정보를 받은 뒤에 열었다고 남긴다.
+     * 먼저 남기면 user가 답하지 않을 때 받은 사람은 오류를 봤는데 초대는 연 것이 된다.
+     */
+    public InviteResponse getInvite(Long contractId, Long userId) {
+        Long senderId = connectTransaction.findInviteSender(contractId, userId);
+        PeerResponse creator = PeerResponse.forInvite(userClient.getSummary(senderId));
+        ConnectTransaction.OpenedInvite opened = connectTransaction.openInvite(contractId, userId);
+        return new InviteResponse(creator, opened.receiverRole(), opened.expiresAt());
     }
 
     /** API-CTR-10 */

@@ -23,4 +23,10 @@ public record SignalEvent(
     public static SignalEvent screenOnly(SignalType type, Long contractId, int version, Long targetUserId) {
         return new SignalEvent(type, contractId, version, List.of(targetUserId), null, null);
     }
+
+    /** 초대를 받았다는 신호. 알림 문구에 보낸 사람의 가린 이름을 쓴다 */
+    public static SignalEvent invited(Long contractId, int version, Long receiverId, String senderNameMasked) {
+        return new SignalEvent(
+                SignalType.CONNECT_INVITED, contractId, version, List.of(receiverId), null, senderNameMasked);
+    }
 }
