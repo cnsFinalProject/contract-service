@@ -2,18 +2,27 @@ package com.br.contract.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import com.br.common.error.BusinessException;
 import com.br.common.error.CommonErrorCode;
 import com.br.common.error.ErrorCode;
+import com.br.contract.client.UserClient;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
+import com.br.contract.dto.PeerResponse;
+import com.br.contract.dto.ScanResponse;
+import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.entity.ConnectMethod;
+import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.PartyRole;
 import java.time.Instant;
+import java.time.LocalDate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -21,14 +30,20 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class ConnectServiceTest {
 
     private static final Long USER = 1L;
+    private static final Long LENDER = 2L;
+    private static final Long CONTRACT_ID = 10L;
 
     @Mock
     private ConnectTransaction connectTransaction;
+
+    @Mock
+    private UserClient userClient;
 
     @InjectMocks
     private ConnectService service;
@@ -51,6 +66,53 @@ class ConnectServiceTest {
     @EnumSource(PartyRole.class)
     void 초대는_아직_받지_않는다(PartyRole role) {
         assertRejected(new JoinRequest(ConnectMethod.INVITE, role), CommonErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    void 찍으면_띄운_사람의_정보를_가려서_준다() {
+        Instant joinedAt = Instant.parse("2026-12-27T01:00:10Z");
+        given(connectTransaction.findContractToScan("token", USER)).willReturn(contract());
+        given(userClient.getSummary(LENDER))
+                .willReturn(new UserSummaryResponse("가짜이름", LocalDate.of(1999, 3, 5), "010-****-5678", "fake01"));
+        given(connectTransaction.scan(CONTRACT_ID, "token", USER)).willReturn(joinedAt);
+
+        assertThat(service.scan("token", USER)).isEqualTo(new ScanResponse(
+                CONTRACT_ID, new PeerResponse("가짜이름", "1999.03.**", "010-****-5678"), joinedAt));
+    }
+
+    @Test
+    void user가_비운_값은_비운_채로_준다() {
+        given(connectTransaction.findContractToScan("token", USER)).willReturn(contract());
+        given(userClient.getSummary(LENDER)).willReturn(new UserSummaryResponse(null, null, null, null));
+
+        assertThat(service.scan("token", USER).peer()).isEqualTo(new PeerResponse(null, null, null));
+    }
+
+    @Test
+    void user가_답하지_않으면_연결하지_않는다() {
+        given(connectTransaction.findContractToScan("token", USER)).willReturn(contract());
+        given(userClient.getSummary(LENDER))
+                .willThrow(new BusinessException(CommonErrorCode.UPSTREAM_UNAVAILABLE));
+
+        assertThatThrownBy(() -> service.scan("token", USER)).isInstanceOf(BusinessException.class);
+
+        verify(connectTransaction, never()).scan(any(), any(), any());
+    }
+
+    @Test
+    void 찍을_수_없는_QR이면_user를_부르지_않는다() {
+        given(connectTransaction.findContractToScan("token", USER))
+                .willThrow(new BusinessException(ContractErrorCode.SELF_SCAN));
+
+        assertThatThrownBy(() -> service.scan("token", USER)).isInstanceOf(BusinessException.class);
+
+        verifyNoInteractions(userClient);
+    }
+
+    private static Contract contract() {
+        Contract contract = Contract.openByQr(20L, LENDER);
+        ReflectionTestUtils.setField(contract, "id", CONTRACT_ID);
+        return contract;
     }
 
     private void assertRejected(JoinRequest request, ErrorCode code) {

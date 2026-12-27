@@ -1,0 +1,8 @@
+package com.br.contract.event;
+
+/** 신호의 종류(EVT-01 type). 이름은 API 명세 RT-01~16과 같다 */
+public enum SignalType {
+
+    /** RT-02 상대가 QR을 찍음 */
+    CONNECT_JOINED
+}

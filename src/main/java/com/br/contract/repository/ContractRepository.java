@@ -85,6 +85,9 @@ public interface ContractRepository extends JpaRepository<Contract, Long> {
             """)
     long countClosed(Long userId, Collection<ContractStatus> statuses, Instant from, Instant to);
 
+    /** 연결 하나에 계약이 하나다 */
+    Optional<Contract> findByLinkId(Long linkId);
+
     // 상태 변경. 지금 상태가 예상과 같을 때만 1행이 바뀌고, 0행이면 다른 요청이 먼저 바꾼 것이다(P4).
     // 상태를 바꾸는 트랜잭션은 이 UPDATE를 가장 먼저 쓴다. 이력처럼 계약을 참조하는 행을 먼저 쓰면 동시 요청끼리 교착이 난다.
     // UPDATE 쿼리는 수정자를 채워 주지 않으므로 actor에 Auditor.current()를 넘긴다. 수정일시는 DB가 채운다.

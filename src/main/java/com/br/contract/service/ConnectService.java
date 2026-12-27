@@ -2,11 +2,16 @@ package com.br.contract.service;
 
 import com.br.common.error.BusinessException;
 import com.br.common.error.CommonErrorCode;
+import com.br.contract.client.UserClient;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
+import com.br.contract.dto.PeerResponse;
 import com.br.contract.dto.QrTokenResponse;
+import com.br.contract.dto.ScanResponse;
 import com.br.contract.entity.ConnectMethod;
+import com.br.contract.entity.Contract;
 import com.br.contract.entity.PartyRole;
+import java.time.Instant;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -16,6 +21,7 @@ import org.springframework.stereotype.Service;
 public class ConnectService {
 
     private final ConnectTransaction connectTransaction;
+    private final UserClient userClient;
 
     /** API-CTR-04. TODO(3.3.2.2): 초대(INVITE)를 받는다 */
     public JoinResponse join(Long userId, JoinRequest request) {
@@ -31,5 +37,16 @@ public class ConnectService {
     /** API-CTR-05 */
     public QrTokenResponse refreshQr(Long contractId, Long userId) {
         return connectTransaction.refreshQr(contractId, userId);
+    }
+
+    /**
+     * API-CTR-06. 상대 정보를 먼저 받고 나서 연결한다. 연결한 뒤에 부르면 user가 답하지 않을 때
+     * 띄운 사람의 화면은 넘어갔는데 찍은 사람은 오류를 본다.
+     */
+    public ScanResponse scan(String token, Long userId) {
+        Contract contract = connectTransaction.findContractToScan(token, userId);
+        PeerResponse lender = PeerResponse.from(userClient.getSummary(contract.getLenderId()));
+        Instant joinedAt = connectTransaction.scan(contract.getId(), token, userId);
+        return new ScanResponse(contract.getId(), lender, joinedAt);
     }
 }

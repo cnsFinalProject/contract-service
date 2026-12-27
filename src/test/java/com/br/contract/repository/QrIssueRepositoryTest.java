@@ -56,6 +56,23 @@ class QrIssueRepositoryTest {
         assertThat(statusOf(other)).isEqualTo(QrIssueStatus.ISSUED);
     }
 
+    @Test
+    void 찍힌_QR은_한_번만_바뀌고_버린_QR은_찍히지_않는다() {
+        long linkId = insertLink();
+        long expired = issue(linkId, "a");
+        qrIssueRepository.expireIssued(linkId, "MBR:1");
+        long issued = issue(linkId, "b");
+
+        assertThat(qrIssueRepository.markScanned(expired, "MBR:2")).isZero();
+        assertThat(qrIssueRepository.markScanned(issued, "MBR:2")).isEqualTo(1);
+        assertThat(qrIssueRepository.markScanned(issued, "MBR:3")).isZero();
+
+        var scanned = qrIssueRepository.findByTokenHash("b".repeat(64)).orElseThrow();
+        assertThat(scanned.getStatus()).isEqualTo(QrIssueStatus.SCANNED);
+        assertThat(scanned.getUpdatedBy()).isEqualTo("MBR:2");
+        assertThat(statusOf(expired)).isEqualTo(QrIssueStatus.EXPIRED);
+    }
+
     private QrIssueStatus statusOf(long id) {
         return qrIssueRepository.findById(id).orElseThrow().getStatus();
     }
