@@ -12,6 +12,8 @@ import com.br.common.error.BusinessException;
 import com.br.common.error.CommonErrorCode;
 import com.br.common.error.ErrorCode;
 import com.br.contract.client.UserClient;
+import com.br.contract.dto.CancelConnectRequest;
+import com.br.contract.dto.CancelConnectResponse;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
 import com.br.contract.dto.PeerResponse;
@@ -20,6 +22,7 @@ import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
+import com.br.contract.entity.EndReason;
 import com.br.contract.entity.PartyRole;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -107,6 +110,14 @@ class ConnectServiceTest {
         assertThatThrownBy(() -> service.scan("token", USER)).isInstanceOf(BusinessException.class);
 
         verifyNoInteractions(userClient);
+    }
+
+    @Test
+    void 연결을_끊을_때_앱이_읽은_version을_넘긴다() {
+        var cancelled = new CancelConnectResponse(ContractStatus.CANCELLED, EndReason.CONNECT_CANCELLED);
+        given(connectTransaction.cancel(CONTRACT_ID, USER, 1)).willReturn(cancelled);
+
+        assertThat(service.cancel(CONTRACT_ID, USER, new CancelConnectRequest(1))).isEqualTo(cancelled);
     }
 
     private static Contract contract() {

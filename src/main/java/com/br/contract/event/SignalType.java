@@ -4,5 +4,8 @@ package com.br.contract.event;
 public enum SignalType {
 
     /** RT-02 상대가 QR을 찍음 */
-    CONNECT_JOINED
+    CONNECT_JOINED,
+
+    /** RT-05 상대가 연결을 끊음 */
+    CONNECT_CANCELLED
 }

@@ -13,10 +13,12 @@ import com.br.common.error.ErrorCode;
 import com.br.common.event.EventPublisher;
 import com.br.contract.TestcontainersConfiguration;
 import com.br.contract.client.UserClient;
+import com.br.contract.dto.CancelConnectResponse;
 import com.br.contract.dto.JoinResponse;
 import com.br.contract.dto.QrTokenResponse;
 import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.entity.ContractStatus;
+import com.br.contract.entity.EndReason;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.QrIssueRepository;
 import java.time.Duration;
@@ -30,10 +32,15 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
@@ -331,27 +338,162 @@ class ConnectTransactionTest {
 
     @Test
     void 먼저_찍은_사람이_저장하는_중이면_기다렸다가_거절한다() {
-        assertWaitsThenRejected(joined -> scan(joined, STRANGER), ContractErrorCode.JOIN_ALREADY_USED);
+        assertWaitsThenRejected(joined -> scan(joined, STRANGER), joined -> scan(joined, BORROWER),
+                ContractErrorCode.JOIN_ALREADY_USED);
     }
 
     @Test
     void QR을_갱신하는_중이면_기다렸다가_거절한다() {
         assertWaitsThenRejected(joined -> connectTransaction.refreshQr(joined.contractId(), LENDER),
-                ContractErrorCode.JOIN_EXPIRED);
+                joined -> scan(joined, BORROWER), ContractErrorCode.JOIN_EXPIRED);
     }
 
-    /** 먼저 온 요청이 커밋하기 전에 상대가 같은 QR을 찍는다 */
-    private void assertWaitsThenRejected(Consumer<JoinResponse> first, ErrorCode code) {
+    @ParameterizedTest
+    @CsvSource({"PEER_JOINED, 1, 2", "PEER_JOINED, 2, 1", "PEER_CONFIRMED, 1, 2", "PEER_CONFIRMED, 2, 1"})
+    void 상대가_찍은_뒤에는_두_사람_모두_끊을_수_있고_상대에게_신호가_간다(String from, long userId, long peerId) {
+        JoinResponse joined = connectTransaction.openByQr(LENDER);
+        long contractId = joined.contractId();
+        scan(joined, BORROWER);
+        jdbc.update("update tb_ctrt_m set stts_cd = ?", from);
+        jdbc.update("delete from tb_otbx_evt_t");
+
+        assertThat(connectTransaction.cancel(contractId, userId, 1))
+                .isEqualTo(new CancelConnectResponse(ContractStatus.CANCELLED, EndReason.CONNECT_CANCELLED));
+
+        assertCancelled(contractId, from, userId, 2);
+        assertThat(jdbc.queryForMap("select * from tb_otbx_evt_t"))
+                .containsEntry("evt_type_cd", "signal").containsEntry("aggr_sn", contractId)
+                .containsEntry("telgm_cn", "{\"type\":\"CONNECT_CANCELLED\",\"contractId\":" + contractId
+                        + ",\"version\":2,\"targetUserIds\":[" + peerId + "],\"inPerson\":null,"
+                        + "\"actorNameMasked\":null}");
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0, 200})
+    void 상대가_찍기_전이면_삼_분이_지나도_끊을_수_있고_신호는_보내지_않는다(long openedSecondsAgo) {
+        long contractId = connectTransaction.openByQr(LENDER).contractId();
+        openedAgo(contractId, Duration.ofSeconds(openedSecondsAgo));
+
+        connectTransaction.cancel(contractId, LENDER, 0);
+
+        assertCancelled(contractId, "WAITING_PEER", LENDER, 1);
+        assertThat(count("tb_otbx_evt_t")).isZero();
+    }
+
+    @Test
+    void 그사이_상대가_찍었으면_끊지_않는다() {
+        JoinResponse joined = connectTransaction.openByQr(LENDER);
+        scan(joined, BORROWER);
+
+        assertCancelRejected(joined.contractId(), LENDER, 0, ContractErrorCode.VERSION_CONFLICT);
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ContractStatus.class, mode = EnumSource.Mode.EXCLUDE,
+            names = {"WAITING_PEER", "PEER_JOINED", "PEER_CONFIRMED"})
+    void 연결_단계가_아니면_version과_상관없이_끊을_수_없다(ContractStatus status) {
+        JoinResponse joined = connectTransaction.openByQr(LENDER);
+        scan(joined, BORROWER);
+        String endReason = switch (status) {
+            case CANCELLED -> "CONNECT_CANCELLED";
+            case ENDED -> "QUIT";
+            default -> null;
+        };
+        jdbc.update("update tb_ctrt_m set stts_cd = ?, end_rsn_cd = ?, rtrcn_dt = if(? = 'CANCELLED', now(3), null),"
+                        + " cmptn_dt = if(? = 'COMPLETED', now(3), null), doc_no = 'TEST-1', prn_amt = 100000,"
+                        + " dudt_ymd = '2027-01-31', rpmt_type_cd = 'LUMP_SUM',"
+                        + " dtbn_rfrnc_no = 'TEST-1', dtbn_idem_key = 'TEST-1', dtbn_bgng_dt = now(3)",
+                status.name(), endReason, status.name(), status.name());
+
+        assertCancelRejected(joined.contractId(), LENDER, 1, CommonErrorCode.INVALID_STATE);
+        assertCancelRejected(joined.contractId(), LENDER, 99, CommonErrorCode.INVALID_STATE);
+    }
+
+    @Test
+    void 초대로_연_연결은_아직_끊지_않는다() {
+        long contractId = connectTransaction.openByQr(LENDER).contractId();
+        jdbc.update("update tb_ctpt_lnkg_t set mth_cd = 'INVITE'");
+
+        assertCancelRejected(contractId, LENDER, 0, CommonErrorCode.INVALID_STATE);
+    }
+
+    @Test
+    void 당사자가_아니거나_없는_계약이면_끊을_수_없다() {
+        long contractId = connectTransaction.openByQr(LENDER).contractId();
+
+        assertCancelRejected(contractId, STRANGER, 99, CommonErrorCode.NOT_PARTY);
+        jdbc.update("update tb_ctrt_m set stts_cd = 'CANCELLED', end_rsn_cd = 'CONNECT_CANCELLED', rtrcn_dt = now(3)");
+        assertCancelRejected(contractId, STRANGER, 0, CommonErrorCode.NOT_PARTY);
+        assertError(() -> connectTransaction.cancel(contractId + 1000, LENDER, 0),
+                ContractErrorCode.CONTRACT_NOT_FOUND);
+    }
+
+    @Test
+    void 연결이_계약과_어긋나_있으면_끊기를_모두_되돌린다() {
+        long contractId = connectTransaction.openByQr(LENDER).contractId();
+        jdbc.update("update tb_ctpt_lnkg_t set stts_cd = 'EXPIRED'");
+
+        assertThatThrownBy(() -> connectTransaction.cancel(contractId, LENDER, 0))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(contract(contractId)).containsEntry("stts_cd", "WAITING_PEER").containsEntry("ver", 0);
+        assertThat(count("tb_ctrt_stts_hstry_l")).isEqualTo(1);
+    }
+
+    @Test
+    void 상대가_찍는_중에_끊으면_기다렸다가_거절한다() {
+        assertWaitsThenRejected(joined -> scan(joined, BORROWER),
+                joined -> connectTransaction.cancel(joined.contractId(), LENDER, 0),
+                ContractErrorCode.VERSION_CONFLICT);
+    }
+
+    @Test
+    void 끊는_중에_찍거나_갱신하거나_다시_끊으면_기다렸다가_거절한다() {
+        Consumer<JoinResponse> cancel = joined -> connectTransaction.cancel(joined.contractId(), LENDER, 0);
+
+        assertWaitsThenRejected(cancel, joined -> scan(joined, BORROWER), ContractErrorCode.JOIN_EXPIRED);
+        assertWaitsThenRejected(cancel, joined -> connectTransaction.refreshQr(joined.contractId(), LENDER),
+                CommonErrorCode.INVALID_STATE);
+        assertWaitsThenRejected(cancel, joined -> connectTransaction.cancel(joined.contractId(), LENDER, 0),
+                CommonErrorCode.INVALID_STATE);
+    }
+
+    private void assertCancelled(long contractId, String from, long userId, int version) {
+        assertThat(contract(contractId)).containsEntry("stts_cd", "CANCELLED")
+                .containsEntry("end_rsn_cd", "CONNECT_CANCELLED").containsEntry("ver", version);
+        assertThat(jdbc.queryForObject("select abs(timestampdiff(second, rtrcn_dt, utc_timestamp(3))) from tb_ctrt_m",
+                Long.class)).isLessThan(10);
+        assertThat(jdbc.queryForObject("select stts_cd from tb_ctpt_lnkg_t", String.class)).isEqualTo("CANCELLED");
+        // 찍힌 QR은 기록으로 두고, 아직 열린 QR만 버린다
+        assertThat(qrs(contractId)).extracting(qr -> qr.get("stts_cd"))
+                .containsExactly(from.equals("WAITING_PEER") ? "EXPIRED" : "SCANNED");
+        assertThat(jdbc.queryForList("select * from tb_ctrt_stts_hstry_l where aftr_stts_cd = 'CANCELLED'"))
+                .singleElement().satisfies(history -> assertThat(history)
+                        .containsEntry("ctrt_sn", contractId).containsEntry("bfr_stts_cd", from)
+                        .containsEntry("actr_type_cd", "USER").containsEntry("actr_sn", userId));
+    }
+
+    private void assertCancelRejected(long contractId, long userId, int version, ErrorCode code) {
+        var before = contract(contractId);
+
+        assertError(() -> connectTransaction.cancel(contractId, userId, version), code);
+
+        assertThat(contract(contractId)).isEqualTo(before);
+    }
+
+    /** 먼저 온 요청이 커밋하기 전에 다음 요청이 온다 */
+    private void assertWaitsThenRejected(
+            Consumer<JoinResponse> first, Function<JoinResponse, Object> second, ErrorCode code) {
         JoinResponse joined = connectTransaction.openByQr(LENDER);
 
-        CompletableFuture<Instant> scan = transaction.execute(status -> {
+        CompletableFuture<Object> waiting = transaction.execute(status -> {
             first.accept(joined);
-            CompletableFuture<Instant> started = CompletableFuture.supplyAsync(() -> scan(joined, BORROWER));
+            CompletableFuture<Object> started = CompletableFuture.supplyAsync(() -> second.apply(joined));
             assertThat(started).failsWithin(Duration.ofMillis(500)).withThrowableOfType(TimeoutException.class);
             return started;
         });
 
-        assertThat(scan).failsWithin(10, TimeUnit.SECONDS).withThrowableOfType(ExecutionException.class)
+        assertThat(waiting).failsWithin(10, TimeUnit.SECONDS).withThrowableOfType(ExecutionException.class)
                 .havingCause().isInstanceOfSatisfying(BusinessException.class,
                         e -> assertThat(e.getErrorCode()).isEqualTo(code));
     }

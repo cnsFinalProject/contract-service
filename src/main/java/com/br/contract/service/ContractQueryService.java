@@ -174,7 +174,7 @@ public class ContractQueryService {
                 // 초대는 수락하면 바로 협상이라 PEER_JOINED를 거치지 않는다
                 .joinedAt(link.getMethod() == ConnectMethod.INVITE
                         ? link.getConnectedAt() : firstTimeOf(histories, ContractStatus.PEER_JOINED))
-                .expiresAt(isConnecting(status) ? expiresAt(link) : null)
+                .expiresAt(status.isConnecting() ? expiresAt(link) : null)
                 .connectedAt(link.getConnectedAt())
                 .endedAt(endedBeforeSigned ? end.getCreatedAt() : null)
                 .endedByRole(endedBeforeSigned && enderId != null ? contract.roleOf(enderId) : null)
@@ -249,13 +249,6 @@ public class ContractQueryService {
         return link.getMethod() == ConnectMethod.INVITE
                 ? inviteRepository.findFirstByLinkIdOrderByIdDesc(link.getId()).map(Invite::getExpiresAt).orElseThrow()
                 : link.qrExpiresAt();
-    }
-
-    private static boolean isConnecting(ContractStatus status) {
-        return switch (status) {
-            case WAITING_PEER, PEER_JOINED, PEER_CONFIRMED -> true;
-            default -> false;
-        };
     }
 
     /** 취소되거나 종료된 계약이면 그렇게 바뀐 행, 아니면 null */

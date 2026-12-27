@@ -7,7 +7,7 @@ public enum QrIssueStatus {
     ISSUED,
     /** 상대가 찍음 */
     SCANNED,
-    /** 새 QR로 바뀌어 버림 */
+    /** 새 QR로 바뀌거나 연결을 취소해 버림 */
     EXPIRED,
     /** DB에 있는 값이고 아직 넣는 곳이 없다 */
     FAILED

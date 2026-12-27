@@ -3,6 +3,8 @@ package com.br.contract.service;
 import com.br.common.error.BusinessException;
 import com.br.common.error.CommonErrorCode;
 import com.br.contract.client.UserClient;
+import com.br.contract.dto.CancelConnectRequest;
+import com.br.contract.dto.CancelConnectResponse;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
 import com.br.contract.dto.PeerResponse;
@@ -48,5 +50,10 @@ public class ConnectService {
         PeerResponse lender = PeerResponse.from(userClient.getSummary(contract.getLenderId()));
         Instant joinedAt = connectTransaction.scan(contract.getId(), token, userId);
         return new ScanResponse(contract.getId(), lender, joinedAt);
+    }
+
+    /** API-CTR-10 */
+    public CancelConnectResponse cancel(Long contractId, Long userId, CancelConnectRequest request) {
+        return connectTransaction.cancel(contractId, userId, request.version());
     }
 }

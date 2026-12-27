@@ -26,5 +26,13 @@ public enum ContractStatus {
     /** 취소됨. 연결 단계에서 끊긴 것도 이 값이고 종료 사유로 나눈다 */
     CANCELLED,
     /** 협상 종료. 서명 전에 끝남 */
-    ENDED
+    ENDED;
+
+    /** 두 사람의 확인이 끝나기 전인 연결 단계 */
+    public boolean isConnecting() {
+        return switch (this) {
+            case WAITING_PEER, PEER_JOINED, PEER_CONFIRMED -> true;
+            default -> false;
+        };
+    }
 }

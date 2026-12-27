@@ -4,13 +4,16 @@ import com.br.common.error.BusinessException;
 import com.br.common.error.CommonErrorCode;
 import com.br.common.event.EventPublisher;
 import com.br.common.persistence.Auditor;
+import com.br.contract.dto.CancelConnectResponse;
 import com.br.contract.dto.JoinResponse;
 import com.br.contract.dto.QrTokenResponse;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.ContractStatusHistory;
+import com.br.contract.entity.EndReason;
 import com.br.contract.entity.PeerLink;
+import com.br.contract.entity.PeerLinkStatus;
 import com.br.contract.entity.QrIssue;
 import com.br.contract.entity.QrIssueStatus;
 import com.br.contract.event.SignalEvent;
@@ -105,6 +108,41 @@ public class ConnectTransaction {
                 .getCreatedAt().truncatedTo(ChronoUnit.MILLIS);
     }
 
+    /**
+     * API-CTR-10. 연결 단계면 두 사람 모두 끊을 수 있고, 3분이 지나도 받는다. 막으면 그 계약을 끝낼 방법이 없다.
+     * TODO(3.3.2.2): 초대 거두기(INVITE_WITHDRAWN)
+     *
+     * @param version 앱이 마지막으로 읽은 값. 그사이 상대가 찍었으면 다르고, 확인하지 않은 상대와의 연결을 끊지 않는다
+     */
+    @Transactional
+    public CancelConnectResponse cancel(Long contractId, Long userId, int version) {
+        Contract contract = contractRepository.findByIdForUpdate(contractId)
+                .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
+        if (contract.roleOf(userId) == null) {
+            throw new BusinessException(CommonErrorCode.NOT_PARTY);
+        }
+        ContractStatus from = contract.getStatus();
+        PeerLink link = peerLinkRepository.findById(contract.getLinkId()).orElseThrow();
+        if (!from.isConnecting() || link.getMethod() != ConnectMethod.QR) {
+            throw new BusinessException(CommonErrorCode.INVALID_STATE, Map.of("status", from));
+        }
+        if (contract.getVersion() != version) {
+            throw new BusinessException(ContractErrorCode.VERSION_CONFLICT);
+        }
+        String actor = Auditor.current();
+        requireOneRow(contractRepository.cancel(
+                contractId, from, version, EndReason.CONNECT_CANCELLED, now(), actor), contractId);
+        qrIssueRepository.expireIssued(link.getId(), actor);
+        requireOneRow(peerLinkRepository.close(link.getId(), PeerLinkStatus.CANCELLED, actor), contractId);
+        historyRepository.save(ContractStatusHistory.byUser(contractId, from, ContractStatus.CANCELLED, userId));
+        Long peerId = userId.equals(contract.getLenderId()) ? contract.getBorrowerId() : contract.getLenderId();
+        if (peerId != null) {
+            publishSignal(SignalType.CONNECT_CANCELLED, contractId, peerId);
+        }
+        log.info("계약 상태 변경 contractId={} from={} to={}", contractId, from, ContractStatus.CANCELLED);
+        return new CancelConnectResponse(ContractStatus.CANCELLED, EndReason.CONNECT_CANCELLED);
+    }
+
     private void joinPeer(Contract contract, QrIssue qr, Long userId) {
         Long contractId = contract.getId();
         String actor = Auditor.current();
@@ -113,12 +151,16 @@ public class ConnectTransaction {
         requireOneRow(peerLinkRepository.pair(contract.getLinkId(), userId, actor), contractId);
         historyRepository.save(ContractStatusHistory.byUser(
                 contractId, ContractStatus.WAITING_PEER, ContractStatus.PEER_JOINED, userId));
-        // UPDATE 문이 올린 version을 다시 읽어 싣는다
-        int version = contractRepository.findById(contractId).orElseThrow().getVersion();
-        eventPublisher.publish("signal", contractId.toString(),
-                SignalEvent.screenOnly(SignalType.CONNECT_JOINED, contractId, version, contract.getLenderId()));
+        publishSignal(SignalType.CONNECT_JOINED, contractId, contract.getLenderId());
         log.info("계약 상태 변경 contractId={} from={} to={}",
                 contractId, ContractStatus.WAITING_PEER, ContractStatus.PEER_JOINED);
+    }
+
+    /** 상태를 바꾼 뒤에 부른다. UPDATE 문이 올린 version을 다시 읽어 싣는다 */
+    private void publishSignal(SignalType type, Long contractId, Long targetUserId) {
+        int version = contractRepository.findById(contractId).orElseThrow().getVersion();
+        eventPublisher.publish("signal", contractId.toString(),
+                SignalEvent.screenOnly(type, contractId, version, targetUserId));
     }
 
     private QrIssue findQr(String token) {
@@ -139,7 +181,6 @@ public class ConnectTransaction {
             }
             throw new BusinessException(ContractErrorCode.JOIN_ALREADY_USED);
         }
-        // 띄운 사람이 취소하면 QR은 ISSUED로 남으므로 계약의 상태도 본다
         if (qr.getStatus() != QrIssueStatus.ISSUED || !now().isBefore(qr.getExpiresAt())
                 || contract.getStatus() != ContractStatus.WAITING_PEER) {
             throw new BusinessException(ContractErrorCode.JOIN_EXPIRED);
