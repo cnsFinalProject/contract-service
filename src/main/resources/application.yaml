@@ -16,3 +16,16 @@ spring:
     hibernate:
       # 표는 Flyway가 만들고, 켜질 때 엔티티가 표와 맞는지 확인만 한다
       ddl-auto: validate
+  cloud:
+    openfeign:
+      client:
+        config:
+          # 모든 내부 호출의 기본값(공통 규칙 8장). 재시도는 하지 않는다
+          default:
+            connect-timeout: 1000
+            read-timeout: 2000
+
+br:
+  # user 내부 API 주소. 이름과 기본값은 gateway, trade와 같다
+  user:
+    base-url: ${USER_URL:http://user-service:8080}
