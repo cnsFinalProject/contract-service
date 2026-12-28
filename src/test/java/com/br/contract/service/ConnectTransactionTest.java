@@ -270,24 +270,23 @@ class ConnectTransactionTest {
         JoinResponse joined = connectTransaction.openByQr(LENDER);
         scan(joined, BORROWER);
 
-        assertScanRejected(joined, STRANGER, ContractErrorCode.JOIN_ALREADY_USED);
+        assertScanRejected(joined, STRANGER, ContractErrorCode.JOIN_EXPIRED);
 
         jdbc.update("update tb_ctrt_m set stts_cd = 'PEER_CONFIRMED'");
-        assertScanRejected(joined, BORROWER, ContractErrorCode.JOIN_ALREADY_USED);
+        assertScanRejected(joined, BORROWER, ContractErrorCode.JOIN_EXPIRED);
     }
 
     @Test
     void 내가_띄운_QR은_찍을_수_없다() {
         JoinResponse joined = connectTransaction.openByQr(LENDER);
-        assertScanRejected(joined, LENDER, ContractErrorCode.SELF_SCAN);
+        assertScanRejected(joined, LENDER, ContractErrorCode.JOIN_EXPIRED);
 
-        // 이미 찍혔거나 시간이 지났어도 내 QR이라는 답이 먼저다
         scan(joined, BORROWER);
-        assertScanRejected(joined, LENDER, ContractErrorCode.SELF_SCAN);
+        assertScanRejected(joined, LENDER, ContractErrorCode.JOIN_EXPIRED);
         JoinResponse expired = connectTransaction.openByQr(LENDER);
         jdbc.update("update tb_qrcd_issu_l set expry_dt = date_sub(utc_timestamp(3), interval 1 second)"
                 + " where tkn_hash = ?", QrTokens.hash(expired.token()));
-        assertScanRejected(expired, LENDER, ContractErrorCode.SELF_SCAN);
+        assertScanRejected(expired, LENDER, ContractErrorCode.JOIN_EXPIRED);
     }
 
     @Test
@@ -307,7 +306,7 @@ class ConnectTransactionTest {
     }
 
     @Test
-    void 모르는_QR이면_시간이_지난_QR로_답한다() {
+    void 모르는_QR은_찍을_수_없다() {
         assertError(() -> connectTransaction.findContractToScan("unknown", BORROWER), ContractErrorCode.JOIN_EXPIRED);
     }
 
@@ -350,7 +349,7 @@ class ConnectTransactionTest {
     @Test
     void 먼저_찍은_사람이_저장하는_중이면_기다렸다가_거절한다() {
         assertWaitsThenRejected(joined -> scan(joined, STRANGER), joined -> scan(joined, BORROWER),
-                ContractErrorCode.JOIN_ALREADY_USED);
+                ContractErrorCode.JOIN_EXPIRED);
     }
 
     @Test

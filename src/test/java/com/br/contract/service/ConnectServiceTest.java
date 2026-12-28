@@ -213,7 +213,7 @@ class ConnectServiceTest {
     @Test
     void 찍을_수_없는_QR이면_user를_부르지_않는다() {
         given(connectTransaction.findContractToScan("token", USER))
-                .willThrow(new BusinessException(ContractErrorCode.SELF_SCAN));
+                .willThrow(new BusinessException(ContractErrorCode.JOIN_EXPIRED));
 
         assertThatThrownBy(() -> service.scan("token", USER)).isInstanceOf(BusinessException.class);
 

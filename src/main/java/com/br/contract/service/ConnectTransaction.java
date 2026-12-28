@@ -411,17 +411,13 @@ public class ConnectTransaction {
 
     /** 구조 문서 3장의 판단 순서. QR의 만료 시각은 연결의 3분을 넘지 않으므로 QR의 시각만 본다 */
     private static Scan checkScan(QrIssue qr, Contract contract, Long userId) {
-        if (qr.getRequesterId().equals(userId)) {
-            throw new BusinessException(ContractErrorCode.SELF_SCAN);
+        if (qr.getStatus() == QrIssueStatus.SCANNED && contract.getStatus() == ContractStatus.PEER_JOINED
+                && userId.equals(contract.getBorrowerId())) {
+            return Scan.RETRY;
         }
-        if (qr.getStatus() == QrIssueStatus.SCANNED) {
-            if (contract.getStatus() == ContractStatus.PEER_JOINED && userId.equals(contract.getBorrowerId())) {
-                return Scan.RETRY;
-            }
-            throw new BusinessException(ContractErrorCode.JOIN_ALREADY_USED);
-        }
-        if (qr.getStatus() != QrIssueStatus.ISSUED || !now().isBefore(qr.getExpiresAt())
-                || contract.getStatus() != ContractStatus.WAITING_PEER) {
+        // 내 QR, 이미 찍힌 QR, 시간이 지난 QR을 나누지 않는다. 앱이 같은 창을 띄운다
+        if (qr.getRequesterId().equals(userId) || qr.getStatus() != QrIssueStatus.ISSUED
+                || !now().isBefore(qr.getExpiresAt()) || contract.getStatus() != ContractStatus.WAITING_PEER) {
             throw new BusinessException(ContractErrorCode.JOIN_EXPIRED);
         }
         return Scan.FIRST;
