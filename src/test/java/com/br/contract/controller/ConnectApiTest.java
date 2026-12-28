@@ -229,6 +229,7 @@ class ConnectApiTest {
         answer(declined, "decline").andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$.status").value("CANCELLED"));
         detail(LENDER, declined).andExpect(jsonPath("$.endReason").value("INVITE_DECLINED"))
+                .andExpect(jsonPath("$.peer.loginId").value("fake2")).andExpect(jsonPath("$.peer.name").value("가**"))
                 .andExpect(jsonPath("$.endedByRole").value("LENDER"));
 
         assertThat(jdbc.queryForList("select concat(rspns_cd, ' ', istr_id, ' ', ip_addr) from tb_ctpt_idnty_l order by sn",
@@ -250,6 +251,7 @@ class ConnectApiTest {
         answer(contractId, "accept").andExpect(status().isGone())
                 .andExpect(jsonPath("$.code").value("INVITE_WITHDRAWN"));
         detail(LENDER, contractId).andExpect(jsonPath("$.endReason").value("INVITE_WITHDRAWN"))
+                .andExpect(jsonPath("$.peer.loginId").value("fake2")).andExpect(jsonPath("$.peer.name").value("가**"))
                 .andExpect(jsonPath("$.endedByRole").value("LENDER"));
     }
 

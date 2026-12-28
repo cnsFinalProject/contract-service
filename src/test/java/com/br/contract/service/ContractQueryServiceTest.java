@@ -310,8 +310,6 @@ class ContractQueryServiceTest {
 
     @Test
     void 상대가_들어오기_전에는_상대가_없다() {
-        // 초대는 받기 전에도 상대가 정해져 있다
-        assertThat(service.getDetail(CONTRACT_ID, LENDER).peerId()).isNull();
         set(contract, "borrowerId", null);
         assertThat(service.getDetail(CONTRACT_ID, LENDER).peerId()).isNull();
 
@@ -333,11 +331,11 @@ class ContractQueryServiceTest {
         assertThat(waiting.peerId()).isEqualTo(BORROWER);
         assertThat(waiting.invitee()).isTrue();
 
-        // 거절하거나 거둬서 끝난 초대에는 상대가 없다
+        // 수락 없이 끝난 뒤에도 앱이 같은 상대를 다시 초대할 수 있어야 한다
         end(ContractStatus.CANCELLED, EndReason.INVITE_WITHDRAWN, LENDER, 1);
         ContractQueryService.Detail closed = service.getDetail(CONTRACT_ID, LENDER);
-        assertThat(closed.peerId()).isNull();
-        assertThat(closed.invitee()).isFalse();
+        assertThat(closed.peerId()).isEqualTo(BORROWER);
+        assertThat(closed.invitee()).isTrue();
     }
 
     @ParameterizedTest
@@ -350,6 +348,10 @@ class ContractQueryServiceTest {
         set(link, "method", ConnectMethod.INVITE);
         set(link, "requesterId", sender);
         set(link, "requesterRole", senderRole);
+        Invite invite = entity(Invite.class);
+        set(invite, "receiverId", receiver);
+        set(invite, "expiresAt", OPENED_AT.plusSeconds(180));
+        given(inviteRepository.findFirstByLinkIdOrderByIdDesc(LINK_ID)).willReturn(Optional.of(invite));
 
         end(ContractStatus.CANCELLED, EndReason.INVITE_DECLINED, receiver, 1);
         assertThat(detailFor(sender).endedByRole()).isEqualTo(lender ? PartyRole.BORROWER : PartyRole.LENDER);

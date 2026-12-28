@@ -190,12 +190,12 @@ public class ContractQueryService {
                 .closedAt(closedAt(contract, end))
                 .offersPurgeAt(status == ContractStatus.ENDED ? end.getCreatedAt().plus(OFFERS_KEEP) : null)
                 .build();
-        // 초대를 보내고 기다리는 동안 상대는 초대 행에만 있다. 수락 전이라 이름 일부만 준다
-        boolean invitee = status == ContractStatus.WAITING_PEER && link.getMethod() == ConnectMethod.INVITE;
-        Long peerId = invitee
-                ? inviteRepository.findFirstByLinkIdOrderByIdDesc(link.getId()).orElseThrow().getReceiverId()
-                : status == ContractStatus.WAITING_PEER ? null
-                : myRole == PartyRole.LENDER ? contract.getBorrowerId() : contract.getLenderId();
+        // 상대가 수락하지 않은 초대는 끝난 뒤에도 상대가 초대 행에만 있다. 앱의 「다시 초대하기」가 이 아이디를 쓴다
+        Long peerId = myRole == PartyRole.LENDER ? contract.getBorrowerId() : contract.getLenderId();
+        boolean invitee = peerId == null && link.getMethod() == ConnectMethod.INVITE;
+        if (invitee) {
+            peerId = inviteRepository.findFirstByLinkIdOrderByIdDesc(link.getId()).orElseThrow().getReceiverId();
+        }
         return new Detail(response, peerId, invitee);
     }
 
@@ -203,7 +203,7 @@ public class ContractQueryService {
      * 상대 정보를 뺀 계약 상세. 상대 정보는 트랜잭션이 끝난 뒤 ContractDetailService가 채운다.
      *
      * @param peerId  상대가 아직 없으면 null
-     * @param invitee 상대가 아직 수락하지 않은 초대 대상인지
+     * @param invitee 상대가 수락하지 않은 초대 대상인지. 초대가 끝난 뒤에도 true다
      */
     public record Detail(ContractDetailResponse response, Long peerId, boolean invitee) {
     }
