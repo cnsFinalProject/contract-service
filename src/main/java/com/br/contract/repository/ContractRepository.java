@@ -11,6 +11,9 @@ import org.springframework.data.jpa.repository.Query;
 
 public interface ContractRepository extends JpaRepository<Contract, Long> {
 
+    /** 빌린 계약 가운데 그 상태인 것. 만든 차례로 나온다. */
+    List<Contract> findByBorrowerIdAndStatusOrderById(Long borrowerId, ContractStatus status);
+
     /**
      * 두 사람 사이에 실제로 돈이 오간 다른 계약이 있는지 본다(API firstWithPeer의 반대). 누가 빌려줬는지는 따지지 않는다.
      */
