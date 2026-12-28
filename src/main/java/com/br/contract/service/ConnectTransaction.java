@@ -78,7 +78,7 @@ public class ConnectTransaction {
         Instant expiresAt = now().plus(INVITE_TTL);
         inviteRepository.save(Invite.send(link.getId(), senderId, receiverId, expiresAt));
         eventPublisher.publish("signal", contract.getId().toString(),
-                SignalEvent.invited(contract, receiverId, senderRole.opposite(), senderNameMasked));
+                SignalEvent.invited(contract, receiverId, senderNameMasked));
 
         log.info("계약 상태 변경 contractId={} from=null to={}", contract.getId(), contract.getStatus());
         return new JoinResponse(contract.getId(), contract.getStatus(), null, null, expiresAt);

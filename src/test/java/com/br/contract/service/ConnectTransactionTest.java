@@ -236,7 +236,8 @@ class ConnectTransactionTest {
         assertThat(jdbc.queryForMap("select * from tb_otbx_evt_t"))
                 .containsEntry("evt_type_cd", "signal").containsEntry("aggr_sn", contractId)
                 .containsEntry("telgm_cn", "{\"type\":\"CONNECT_JOINED\",\"contractId\":" + contractId
-                        + ",\"version\":1,\"targetUserIds\":[" + LENDER + "],\"targetRoles\":[\"LENDER\"],"
+                        + ",\"version\":1,\"targetUserIds\":[" + LENDER + "],\"lenderUserId\":" + LENDER
+                        + ",\"borrowerUserId\":" + BORROWER + ","
                         + "\"inPerson\":null,\"actorNameMasked\":null}");
     }
 
@@ -364,8 +365,8 @@ class ConnectTransactionTest {
         assertThat(jdbc.queryForMap("select * from tb_otbx_evt_t"))
                 .containsEntry("evt_type_cd", "signal").containsEntry("aggr_sn", contractId)
                 .containsEntry("telgm_cn", "{\"type\":\"CONNECT_CANCELLED\",\"contractId\":" + contractId
-                        + ",\"version\":2,\"targetUserIds\":[" + peerId + "],\"targetRoles\":[\""
-                        + (peerId == LENDER ? "LENDER" : "BORROWER") + "\"],\"inPerson\":null,"
+                        + ",\"version\":2,\"targetUserIds\":[" + peerId + "],\"lenderUserId\":" + LENDER
+                        + ",\"borrowerUserId\":" + BORROWER + ",\"inPerson\":null,"
                         + "\"actorNameMasked\":null}");
     }
 

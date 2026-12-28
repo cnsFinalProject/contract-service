@@ -96,8 +96,8 @@ class InviteTransactionTest {
         assertThat(jdbc.queryForMap("select * from tb_otbx_evt_t"))
                 .containsEntry("evt_type_cd", "signal").containsEntry("aggr_sn", contractId)
                 .containsEntry("telgm_cn", "{\"type\":\"CONNECT_INVITED\",\"contractId\":" + contractId
-                        + ",\"version\":0,\"targetUserIds\":[" + RECEIVER + "],\"targetRoles\":[\""
-                        + (lender ? "BORROWER" : "LENDER") + "\"],\"inPerson\":null,"
+                        + ",\"version\":0,\"targetUserIds\":[" + RECEIVER + "],\"lenderUserId\":" + (lender ? SENDER : RECEIVER)
+                        + ",\"borrowerUserId\":" + (lender ? RECEIVER : SENDER) + ",\"inPerson\":null,"
                         + "\"actorNameMasked\":\"가*\"}");
         assertThat(output).doesNotContain("가*");
     }
