@@ -73,6 +73,17 @@ class ChangeRequestServiceTest {
     }
 
     @Test
+    void 날짜_미루기인데_원래_갚는_날보다_빨라지면_막는다() {
+        when(trade.getRemainingInstallments(CONTRACT)).thenReturn(new RemainingInstallmentsResponse(300_000,
+                List.of(new RemainingInstallmentsResponse.Item("2", TODAY.plusDays(10)),
+                        new RemainingInstallmentsResponse.Item("3", TODAY.plusDays(30))), null));
+
+        assertInvalidSchedule(ChangeType.POSTPONE, item("2", 9, 100_000), item("3", 30, 200_000));
+        // 한 회차만 미루고 나머지는 그대로 두는 건 된다
+        assertThat(validate(ChangeType.POSTPONE, item("2", 10, 100_000), item("3", 40, 200_000)).valid()).isTrue();
+    }
+
+    @Test
     void 이미_나눈_회차는_번호까지_그대로_있어야_한다() {
         // 2-1은 끝났고 2-2와 2-3이 남은 계약
         when(trade.getRemainingInstallments(CONTRACT)).thenReturn(remaining(300_000, null, "2-2", "2-3"));
@@ -235,7 +246,8 @@ class ChangeRequestServiceTest {
     private static RemainingInstallmentsResponse remaining(long remaining,
             RemainingInstallmentsResponse.PendingRepayment pending, String... labels) {
         return new RemainingInstallmentsResponse(remaining,
-                Stream.of(labels).map(RemainingInstallmentsResponse.Item::new).toList(), pending);
+                Stream.of(labels).map(label -> new RemainingInstallmentsResponse.Item(label, TODAY)).toList(),
+                pending);
     }
 
     private static Contract contract(long id, ContractStatus status) {

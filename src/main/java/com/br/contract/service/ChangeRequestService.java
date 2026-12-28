@@ -137,6 +137,8 @@ public class ChangeRequestService {
         }
         if (!datesIncreaseFromToday(schedule)) {
             errors.add(scheduleInvalid("갚는 날은 오늘부터이고 회차 순서대로 늦어져야 해요."));
+        } else if (request.type() == ChangeType.POSTPONE && pullsForward(schedule, current.items())) {
+            errors.add(scheduleInvalid("날짜를 미룰 때는 원래 갚는 날보다 빨라질 수 없어요."));
         }
         if (history.stream().filter(r -> r.getStatus() == ChangeStatus.REJECTED).reduce((a, b) -> b)
                 .filter(rejected -> rejected.getSchedule().equals(schedule)).isPresent()) {
@@ -163,6 +165,12 @@ public class ChangeRequestService {
 
     private Set<String> baseNos(Set<String> labels) {
         return labels.stream().map(label -> label.split("-", 2)[0]).collect(Collectors.toSet());
+    }
+
+    private boolean pullsForward(List<ScheduleItem> schedule,
+            List<RemainingInstallmentsResponse.Item> remaining) {
+        return remaining.stream().anyMatch(before -> schedule.stream()
+                .anyMatch(after -> after.label().equals(before.label()) && after.dueDate().isBefore(before.dueDate())));
     }
 
     private boolean datesIncreaseFromToday(List<ScheduleItem> schedule) {

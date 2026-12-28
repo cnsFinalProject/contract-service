@@ -1,5 +1,6 @@
 package com.br.contract.client;
 
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -11,7 +12,7 @@ import java.util.List;
  */
 public record RemainingInstallmentsResponse(long remaining, List<Item> items, PendingRepayment pendingRepayment) {
 
-    public record Item(String label) {
+    public record Item(String label, LocalDate dueDate) {
     }
 
     public record PendingRepayment(long installmentId) {
