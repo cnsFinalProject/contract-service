@@ -202,6 +202,7 @@ class ConnectApiTest {
                 .header(GatewayHeaders.USER_ID, userId).header(GatewayHeaders.USER_ROLE, "USER"));
     }
 
+    @Test
     void 기기_헤더가_없으면_확인을_받지_않는다() throws Exception {
         mockMvc.perform(post("/api/v1/contracts/1/confirm").contentType(MediaType.APPLICATION_JSON).content(YES)
                         .header(GatewayHeaders.USER_ID, BORROWER).header(GatewayHeaders.USER_ROLE, "USER"))

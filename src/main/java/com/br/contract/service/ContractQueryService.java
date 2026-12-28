@@ -145,7 +145,7 @@ public class ContractQueryService {
         if (role != null || link.getMethod() != ConnectMethod.INVITE) {
             return role;
         }
-        return link.getRequesterRole() == PartyRole.LENDER ? PartyRole.BORROWER : PartyRole.LENDER;
+        return link.getRequesterRole().opposite();
     }
 
     /** API-CTR-02 */
