@@ -32,6 +32,15 @@ public interface PeerLinkRepository extends JpaRepository<PeerLink, Long> {
             """)
     int confirm(Long linkId, Instant connectedAt, String actor);
 
+    /** 초대 수락. 상대가 정해지면서 바로 확인이 끝난다 */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update PeerLink l
+            set l.status = CONFIRMED, l.peerId = :peerId, l.connectedAt = :connectedAt, l.updatedBy = :actor
+            where l.id = :linkId and l.status = OPEN and l.method = INVITE
+            """)
+    int confirmInvite(Long linkId, Long peerId, Instant connectedAt, String actor);
+
     /**
      * 협상 전에 연결이 끝남.
      *

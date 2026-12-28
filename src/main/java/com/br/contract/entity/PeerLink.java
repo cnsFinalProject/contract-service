@@ -68,6 +68,16 @@ public class PeerLink extends BaseTimeEntity {
         return link;
     }
 
+    /** 초대는 어느 역할이든 보낼 수 있다. 상대는 수락할 때 채운다 */
+    public static PeerLink openByInvite(Long senderId, PartyRole senderRole) {
+        PeerLink link = new PeerLink();
+        link.requesterId = senderId;
+        link.requesterRole = senderRole;
+        link.method = ConnectMethod.INVITE;
+        link.status = PeerLinkStatus.OPEN;
+        return link;
+    }
+
     /**
      * QR 연결의 만료 시각(API expiresAt). 처음 연 때부터 3분이고 QR을 갱신하거나 찍어도 늘어나지 않는다.
      * DB가 밀리초까지만 저장하므로, 방금 만든 연결과 다시 읽은 연결의 값이 같도록 자른다.

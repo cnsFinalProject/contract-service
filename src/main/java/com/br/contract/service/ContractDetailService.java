@@ -27,9 +27,14 @@ public class ContractDetailService {
         }
         UserSummaryResponse user = userClient.getSummary(detail.peerId());
         EndReason endReason = detail.response().endReason();
-        PeerResponse peer = endReason != null && endReason.isQrConnectEnded()
-                ? PeerResponse.nameOnly(user)
-                : PeerResponse.forDetail(user, detail.response().status() == ContractStatus.SIGNING);
+        PeerResponse peer;
+        if (detail.invitee()) {
+            peer = PeerResponse.forInvitee(user);
+        } else if (endReason != null && endReason.isQrConnectEnded()) {
+            peer = PeerResponse.nameOnly(user);
+        } else {
+            peer = PeerResponse.forDetail(user, detail.response().status() == ContractStatus.SIGNING);
+        }
         return detail.response().toBuilder().peer(peer).build();
     }
 }

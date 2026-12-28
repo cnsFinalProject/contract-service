@@ -29,4 +29,25 @@ public record SignalEvent(
         return new SignalEvent(type, contract.getId(), contract.getVersion(),
                 List.of(targetUserIds), contract.getLenderId(), contract.getBorrowerId(), null, null);
     }
+
+    /** 초대를 받았다는 신호. 문구에 보낸 사람의 가린 이름을 쓴다 */
+    public static SignalEvent invited(Contract contract, Long receiverId, String senderNameMasked) {
+        return toReceiver(SignalType.CONNECT_INVITED, contract, receiverId, senderNameMasked);
+    }
+
+    /** 보낸 사람이 초대를 거뒀다는 신호. 받은 사람의 화면만 바꾼다 */
+    public static SignalEvent withdrawn(Contract contract, Long receiverId) {
+        return toReceiver(SignalType.CONNECT_CANCELLED, contract, receiverId, null);
+    }
+
+    /** 초대를 받은 사람에게 보낸다. 수락하기 전에는 당사자가 아니라 계약의 빈 자리에 넣어 싣는다 */
+    private static SignalEvent toReceiver(
+            SignalType type, Contract contract, Long receiverId, String actorNameMasked) {
+        Long lenderId = contract.getLenderId();
+        Long borrowerId = contract.getBorrowerId();
+        return new SignalEvent(
+                type, contract.getId(), contract.getVersion(),
+                List.of(receiverId), lenderId == null ? receiverId : lenderId,
+                borrowerId == null ? receiverId : borrowerId, null, actorNameMasked);
+    }
 }

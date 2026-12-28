@@ -139,6 +139,15 @@ public class ContractQueryService {
         return date == null ? null : date.atStartOfDay(KST).toInstant();
     }
 
+    /** 초대를 거절한 사람은 당사자 컬럼에 없다. 보낸 사람 역할의 반대가 그 사람의 역할이다 */
+    private static PartyRole enderRole(Contract contract, PeerLink link, Long enderId) {
+        PartyRole role = contract.roleOf(enderId);
+        if (role != null || link.getMethod() != ConnectMethod.INVITE) {
+            return role;
+        }
+        return link.getRequesterRole().opposite();
+    }
+
     /** API-CTR-02 */
     @Transactional(readOnly = true)
     public Detail getDetail(Long contractId, Long userId) {
@@ -177,22 +186,26 @@ public class ContractQueryService {
                 .expiresAt(status.isConnecting() ? expiresAt(link) : null)
                 .connectedAt(link.getConnectedAt())
                 .endedAt(endedBeforeSigned ? end.getCreatedAt() : null)
-                .endedByRole(endedBeforeSigned && enderId != null ? contract.roleOf(enderId) : null)
+                .endedByRole(endedBeforeSigned && enderId != null ? enderRole(contract, link, enderId) : null)
                 .closedAt(closedAt(contract, end))
                 .offersPurgeAt(status == ContractStatus.ENDED ? end.getCreatedAt().plus(OFFERS_KEEP) : null)
                 .build();
-        // TODO(3.3.2.2 초대): 받기 전에는 이름 일부만 준다. 그 전까지는 상대를 주지 않는다
-        Long peerId = status == ContractStatus.WAITING_PEER ? null
-                : myRole == PartyRole.LENDER ? contract.getBorrowerId() : contract.getLenderId();
-        return new Detail(response, peerId);
+        // 상대가 수락하지 않은 초대는 끝난 뒤에도 상대가 초대 행에만 있다. 앱의 「다시 초대하기」가 이 아이디를 쓴다
+        Long peerId = myRole == PartyRole.LENDER ? contract.getBorrowerId() : contract.getLenderId();
+        boolean invitee = peerId == null && link.getMethod() == ConnectMethod.INVITE;
+        if (invitee) {
+            peerId = inviteRepository.findFirstByLinkIdOrderByIdDesc(link.getId()).orElseThrow().getReceiverId();
+        }
+        return new Detail(response, peerId, invitee);
     }
 
     /**
      * 상대 정보를 뺀 계약 상세. 상대 정보는 트랜잭션이 끝난 뒤 ContractDetailService가 채운다.
      *
-     * @param peerId 상대가 아직 없으면 null
+     * @param peerId  상대가 아직 없으면 null
+     * @param invitee 상대가 수락하지 않은 초대 대상인지. 초대가 끝난 뒤에도 true다
      */
-    public record Detail(ContractDetailResponse response, Long peerId) {
+    public record Detail(ContractDetailResponse response, Long peerId, boolean invitee) {
     }
 
     /** INT-CTR-02. 당사자가 아닌 것은 오류가 아니라 정상 응답이다. 막을지는 부르는 서비스가 정한다 */
