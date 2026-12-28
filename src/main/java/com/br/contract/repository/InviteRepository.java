@@ -1,6 +1,7 @@
 package com.br.contract.repository;
 
 import com.br.contract.entity.Invite;
+import com.br.contract.entity.InviteStatus;
 import java.time.Instant;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -28,4 +29,26 @@ public interface InviteRepository extends JpaRepository<Invite, Long> {
             where i.id = :inviteId and i.status = SENT
             """)
     int open(Long inviteId, Instant openedAt, String actor);
+
+    /** 받은 사람이 수락했다. 연 초대만 수락할 수 있다 */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Invite i
+            set i.status = ACCEPTED, i.endedAt = :endedAt, i.updatedBy = :actor
+            where i.id = :inviteId and i.status = OPENED
+            """)
+    int accept(Long inviteId, Instant endedAt, String actor);
+
+    /**
+     * 수락 없이 끝났다. 연 시각은 그대로 둔다.
+     *
+     * @param to DECLINED, WITHDRAWN, EXPIRED 가운데 하나
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Invite i
+            set i.status = :to, i.endedAt = :endedAt, i.updatedBy = :actor
+            where i.id = :inviteId and i.status in (SENT, OPENED)
+            """)
+    int close(Long inviteId, InviteStatus to, Instant endedAt, String actor);
 }

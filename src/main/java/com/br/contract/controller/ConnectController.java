@@ -6,6 +6,7 @@ import com.br.contract.dto.AnswerRequest;
 import com.br.contract.dto.CancelConnectRequest;
 import com.br.contract.dto.CancelConnectResponse;
 import com.br.contract.dto.ConnectedResponse;
+import com.br.contract.dto.DeclineInviteResponse;
 import com.br.contract.dto.InviteResponse;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
@@ -15,6 +16,7 @@ import com.br.contract.dto.RejectConnectResponse;
 import com.br.contract.dto.ScanResponse;
 import com.br.contract.service.ConnectService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -23,16 +25,20 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** TODO(3.3.2.2): 초대 대상 조회(API-CTR-11)는 common 로그 수정 뒤에, 수락과 거절(API-CTR-13, 14)은 다음 단계에서 더한다 */
+/** TODO(3.3.2.2): 초대 대상 조회(API-CTR-11)는 common 로그 수정 뒤에 더한다 */
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
 @Tag(name = "connect", description = "상대 연결")
 public class ConnectController {
+
+    /** gateway가 확인한 앱의 IP. 앱이 보낸 같은 이름의 헤더는 gateway가 지운다 */
+    private static final String CLIENT_IP = "X-Client-Ip";
 
     private final ConnectService connectService;
 
@@ -79,6 +85,22 @@ public class ConnectController {
     @GetMapping("/contracts/{contractId}/invite")
     public InviteResponse getInvite(@CurrentUser AuthUser user, @PathVariable Long contractId) {
         return connectService.getInvite(contractId, user.userId());
+    }
+
+    @Operation(summary = "API-CTR-13 / F-CTR-08, F-CTR-06 초대 수락")
+    @PostMapping("/contracts/{contractId}/invite/accept")
+    public ConnectedResponse acceptInvite(
+            @CurrentUser AuthUser user, @PathVariable Long contractId,
+            @Parameter(hidden = true) @RequestHeader(name = CLIENT_IP, required = false) String ipAddress) {
+        return connectService.acceptInvite(contractId, user.userId(), user.deviceId(), ipAddress);
+    }
+
+    @Operation(summary = "API-CTR-14 / F-CTR-07, F-CTR-08 초대 거절")
+    @PostMapping("/contracts/{contractId}/invite/decline")
+    public DeclineInviteResponse declineInvite(
+            @CurrentUser AuthUser user, @PathVariable Long contractId,
+            @Parameter(hidden = true) @RequestHeader(name = CLIENT_IP, required = false) String ipAddress) {
+        return connectService.declineInvite(contractId, user.userId(), user.deviceId(), ipAddress);
     }
 
     @Operation(summary = "API-CTR-10 / F-CTR-06, F-CTR-07 연결 취소")

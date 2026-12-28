@@ -102,6 +102,17 @@ public interface ContractRepository extends JpaRepository<Contract, Long> {
             """)
     int join(Long contractId, Long borrowerId, String actor);
 
+    /** 초대 수락. 비어 있던 쪽에 받은 사람을 넣고 바로 협상으로 간다 */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Contract c
+            set c.status = NEGOTIATING,
+                c.lenderId = coalesce(c.lenderId, :receiverId), c.borrowerId = coalesce(c.borrowerId, :receiverId),
+                c.version = c.version + 1, c.updatedBy = :actor
+            where c.id = :contractId and c.status = WAITING_PEER
+            """)
+    int acceptInvite(Long contractId, Long receiverId, String actor);
+
     /** 상태 말고 함께 바꿀 컬럼이 없는 전이(상대 확인, 연결 승인) */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""

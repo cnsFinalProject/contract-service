@@ -43,6 +43,10 @@ public class PeerConfirmation extends BaseTimeEntity {
     @Column(name = "istr_id")
     private String deviceId;
 
+    /** 답한 사람의 IP. 초대에 답할 때만 넣고 대면(QR)은 비운다. gateway가 넘기지 않았으면 null */
+    @Column(name = "ip_addr")
+    private String ipAddress;
+
     public static PeerConfirmation of(
             Long linkId, Long userId, PeerAnswer answer, Instant answeredAt, String deviceId) {
         PeerConfirmation confirmation = new PeerConfirmation();
@@ -51,6 +55,14 @@ public class PeerConfirmation extends BaseTimeEntity {
         confirmation.answer = answer;
         confirmation.answeredAt = answeredAt;
         confirmation.deviceId = deviceId;
+        return confirmation;
+    }
+
+    /** 초대에 답한 것. 만나지 않고 답해서 IP도 남긴다 */
+    public static PeerConfirmation ofInvite(
+            Long linkId, Long userId, PeerAnswer answer, Instant answeredAt, String deviceId, String ipAddress) {
+        PeerConfirmation confirmation = of(linkId, userId, answer, answeredAt, deviceId);
+        confirmation.ipAddress = ipAddress;
         return confirmation;
     }
 }

@@ -197,16 +197,50 @@ class ConnectApiTest {
         assertThat(output).doesNotContain("fake2", "가짜", "가**");
     }
 
+    @Test
+    void 초대를_수락하면_두_사람이_서로의_이름을_보고_거절하면_보낸_사람이_거절을_안다(CapturedOutput output) throws Exception {
+        int accepted = connectTransaction.sendInvite(LENDER, PartyRole.LENDER, BORROWER, "가**").contractId().intValue();
+        answer(accepted, "accept").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        invite(BORROWER, accepted).andExpect(status().isOk());
+        answer(accepted, "accept").andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$.status").value("NEGOTIATING")).andExpect(jsonPath("$.turnRole").value("BORROWER"));
+        detail(BORROWER, accepted).andExpect(jsonPath("$.status").value("NEGOTIATING"))
+                .andExpect(jsonPath("$.myRole").value("BORROWER")).andExpect(jsonPath("$.peer.name").value("가짜1"));
+        detail(LENDER, accepted).andExpect(jsonPath("$.peer.name").value("가짜2"))
+                .andExpect(jsonPath("$.connectedAt").exists());
+
+        int declined = connectTransaction.sendInvite(LENDER, PartyRole.BORROWER, BORROWER, "가**").contractId().intValue();
+        answer(declined, "decline").andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$.status").value("CANCELLED"));
+        detail(LENDER, declined).andExpect(jsonPath("$.endReason").value("INVITE_DECLINED"))
+                .andExpect(jsonPath("$.endedByRole").value("LENDER"));
+
+        assertThat(jdbc.queryForList("select concat(rspns_cd, ' ', istr_id, ' ', ip_addr) from tb_ctpt_idnty_l order by sn",
+                String.class)).containsExactly("YES device-2 203.0.113.7", "NO device-2 203.0.113.7");
+        assertThat(output).doesNotContain("fake2", "가짜", "가**", "device-2", "203.0.113.7");
+    }
+
+    private ResultActions answer(int contractId, String answer) throws Exception {
+        return mockMvc.perform(post("/api/v1/contracts/" + contractId + "/invite/" + answer)
+                .header(GatewayHeaders.USER_ID, BORROWER).header(GatewayHeaders.USER_ROLE, "USER")
+                .header(GatewayHeaders.DEVICE_ID, "device-" + BORROWER).header("X-Client-Ip", "203.0.113.7"));
+    }
+
     private ResultActions invite(long userId, int contractId) throws Exception {
         return mockMvc.perform(get("/api/v1/contracts/" + contractId + "/invite")
                 .header(GatewayHeaders.USER_ID, userId).header(GatewayHeaders.USER_ROLE, "USER"));
     }
 
     @Test
-    void 기기_헤더가_없으면_확인을_받지_않는다() throws Exception {
+    void 기기_헤더가_없으면_확인도_초대의_답도_받지_않는다() throws Exception {
         mockMvc.perform(post("/api/v1/contracts/1/confirm").contentType(MediaType.APPLICATION_JSON).content(YES)
                         .header(GatewayHeaders.USER_ID, BORROWER).header(GatewayHeaders.USER_ROLE, "USER"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        for (String answer : new String[] {"accept", "decline"}) {
+            mockMvc.perform(post("/api/v1/contracts/1/invite/" + answer)
+                            .header(GatewayHeaders.USER_ID, BORROWER).header(GatewayHeaders.USER_ROLE, "USER"))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
     }
 
     private int joined() throws Exception {
