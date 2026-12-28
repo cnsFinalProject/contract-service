@@ -138,6 +138,22 @@ class InviteTransactionTest {
     }
 
     @Test
+    void 초대로_연_계약은_QR_연결의_확인과_승인과_거절로_바뀌지_않는다() {
+        long contractId = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
+        connectTransaction.openInvite(contractId, RECEIVER);
+
+        for (long userId : new long[] {SENDER, RECEIVER}) {
+            // 받은 사람은 수락하기 전까지 당사자가 아니다
+            ErrorCode code = userId == SENDER ? CommonErrorCode.INVALID_STATE : CommonErrorCode.NOT_PARTY;
+            assertError(() -> connectTransaction.confirm(contractId, userId, "device"), code);
+            assertError(() -> connectTransaction.approve(contractId, userId, "device"), code);
+            assertError(() -> connectTransaction.reject(contractId, userId, "device"), code);
+        }
+        assertThat(contract(contractId)).containsEntry("stts_cd", "WAITING_PEER");
+        assertThat(invite()).containsEntry("stts_cd", "OPENED");
+    }
+
+    @Test
     void QR로_연_계약이나_없는_계약에는_초대가_없다() {
         long qrContractId = connectTransaction.openByQr(SENDER).contractId();
 

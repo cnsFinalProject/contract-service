@@ -5,11 +5,14 @@ import com.br.common.error.CommonErrorCode;
 import com.br.contract.client.UserClient;
 import com.br.contract.dto.CancelConnectRequest;
 import com.br.contract.dto.CancelConnectResponse;
+import com.br.contract.dto.ConnectedResponse;
 import com.br.contract.dto.InviteResponse;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
+import com.br.contract.dto.PeerConfirmResponse;
 import com.br.contract.dto.PeerResponse;
 import com.br.contract.dto.QrTokenResponse;
+import com.br.contract.dto.RejectConnectResponse;
 import com.br.contract.dto.ScanResponse;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
@@ -57,6 +60,24 @@ public class ConnectService {
         return new ScanResponse(contract.getId(), lender, joinedAt);
     }
 
+    /** API-CTR-07 */
+    public PeerConfirmResponse confirm(Long contractId, Long userId, String deviceId) {
+        requireDeviceId(deviceId);
+        return connectTransaction.confirm(contractId, userId, deviceId);
+    }
+
+    /** API-CTR-08 */
+    public ConnectedResponse approve(Long contractId, Long userId, String deviceId) {
+        requireDeviceId(deviceId);
+        return connectTransaction.approve(contractId, userId, deviceId);
+    }
+
+    /** API-CTR-09 */
+    public RejectConnectResponse reject(Long contractId, Long userId, String deviceId) {
+        requireDeviceId(deviceId);
+        return connectTransaction.reject(contractId, userId, deviceId);
+    }
+
     /**
      * API-CTR-12. 볼 수 있는 초대인지 먼저 보고, 보낸 사람 정보를 받은 뒤에 열었다고 남긴다.
      * 먼저 남기면 user가 답하지 않을 때 받은 사람은 오류를 봤는데 초대는 연 것이 된다.
@@ -71,5 +92,12 @@ public class ConnectService {
     /** API-CTR-10 */
     public CancelConnectResponse cancel(Long contractId, Long userId, CancelConnectRequest request) {
         return connectTransaction.cancel(contractId, userId, request.version());
+    }
+
+    /** X-Device-Id 헤더. 앱이 모든 요청에 싣고, DB 컬럼은 64자다 */
+    private static void requireDeviceId(String deviceId) {
+        if (deviceId == null || deviceId.isBlank() || deviceId.length() > 64) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+        }
     }
 }

@@ -27,10 +27,14 @@ import com.br.contract.entity.EndReason;
 import com.br.contract.entity.PartyRole;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -142,6 +146,29 @@ class ConnectServiceTest {
         given(connectTransaction.cancel(CONTRACT_ID, USER, 1)).willReturn(cancelled);
 
         assertThat(service.cancel(CONTRACT_ID, USER, new CancelConnectRequest(1))).isEqualTo(cancelled);
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", " ", "12345678901234567890123456789012345678901234567890123456789012345"})
+    void 기기_번호가_없거나_너무_길면_답을_받지_않는다(String deviceId) {
+        for (ThrowingCallable call : List.<ThrowingCallable>of(
+                () -> service.confirm(CONTRACT_ID, USER, deviceId),
+                () -> service.approve(CONTRACT_ID, USER, deviceId),
+                () -> service.reject(CONTRACT_ID, USER, deviceId))) {
+            assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class,
+                    e -> assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.VALIDATION_FAILED));
+        }
+        verifyNoInteractions(connectTransaction);
+    }
+
+    @Test
+    void 기기_번호는_64자까지_받는다() {
+        String deviceId = "d".repeat(64);
+
+        service.confirm(CONTRACT_ID, USER, deviceId);
+
+        verify(connectTransaction).confirm(CONTRACT_ID, USER, deviceId);
     }
 
     private static Contract contract() {

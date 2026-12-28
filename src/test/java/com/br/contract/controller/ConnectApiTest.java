@@ -46,6 +46,7 @@ class ConnectApiTest {
 
     private static final long LENDER = 1L;
     private static final long BORROWER = 2L;
+    private static final String YES = "{\"answer\":\"YES\"}";
 
     @Autowired
     private MockMvc mockMvc;
@@ -78,7 +79,7 @@ class ConnectApiTest {
     }
 
     @Test
-    void QR을_띄우고_갱신하고_찍은_뒤_연결을_끊는다(CapturedOutput output) throws Exception {
+    void QR을_띄우고_찍고_두_사람이_확인하면_협상이_시작된다(CapturedOutput output) throws Exception {
         String joined = call(LENDER, "/join", "{\"method\":\"QR\",\"myRole\":\"LENDER\"}")
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.length()").value(5))
@@ -113,26 +114,43 @@ class ConnectApiTest {
                 .andExpect(content().string(org.hamcrest.Matchers.not(
                         org.hamcrest.Matchers.containsString("1999-03-05"))));
 
-        call(BORROWER, "/contracts/" + id + "/cancel", "{\"version\":0}")
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
-        call(BORROWER, "/contracts/" + id + "/cancel", "{\"version\":1}")
+        call(BORROWER, "/contracts/" + id + "/confirm", YES)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$.status").value("CANCELLED"))
-                .andExpect(jsonPath("$.endReason").value("CONNECT_CANCELLED"));
+                .andExpect(jsonPath("$.status").value("PEER_CONFIRMED"))
+                .andExpect(jsonPath("$.confirmedAt").isNotEmpty());
+        call(LENDER, "/contracts/" + id + "/approve", YES)
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"status\":\"NEGOTIATING\",\"turnRole\":\"BORROWER\"}"));
+
+        // 요청한 회원이 등록자와 수정자로 남는다
+        assertThat(jdbc.queryForMap("select frst_rgtr_id, last_mdfr_id from tb_ctrt_m where sn = ?", id))
+                .containsEntry("frst_rgtr_id", "MBR:1").containsEntry("last_mdfr_id", "MBR:1");
+        assertThat(jdbc.queryForObject("select last_mdfr_id from tb_qrcd_issu_l where stts_cd = 'SCANNED'",
+                String.class)).isEqualTo("MBR:2");
+        assertThat(jdbc.queryForMap("select crdtr_istr_id, dbtr_istr_id from tb_ftf_rcd_l"))
+                .containsEntry("crdtr_istr_id", "device-1").containsEntry("dbtr_istr_id", "device-2");
+        assertThat(output).doesNotContain(token, "가짜1", "가짜2", "1999-03-05", "device-1", "device-2");
+    }
+
+    @Test
+    void 거절과_취소는_끝난_상태와_이유를_준다(CapturedOutput output) throws Exception {
+        int rejected = joined();
+        call(BORROWER, "/contracts/" + rejected + "/reject", null).andExpect(status().isOk())
+                .andExpect(content().json("{\"status\":\"CANCELLED\",\"endReason\":\"CONNECT_REJECTED\"}"));
         for (long userId : new long[] {LENDER, BORROWER}) {
-            detail(userId, id).andExpect(jsonPath("$.peer.name").value("가짜" + (3 - userId)))
+            detail(userId, rejected).andExpect(jsonPath("$.peer.name").value("가짜" + (3 - userId)))
                     .andExpect(jsonPath("$.peer.loginId").isEmpty())
                     .andExpect(jsonPath("$.peer.birthDateMasked").isEmpty())
                     .andExpect(jsonPath("$.peer.phoneMasked").isEmpty());
         }
 
-        // 요청한 회원이 등록자와 수정자로 남는다
-        assertThat(jdbc.queryForMap("select frst_rgtr_id, last_mdfr_id from tb_ctrt_m where sn = ?", id))
-                .containsEntry("frst_rgtr_id", "MBR:1").containsEntry("last_mdfr_id", "MBR:2");
-        assertThat(jdbc.queryForObject("select last_mdfr_id from tb_qrcd_issu_l where stts_cd = 'SCANNED'",
-                String.class)).isEqualTo("MBR:2");
-        assertThat(output).doesNotContain(token, "가짜1", "가짜2", "1999-03-05");
+        int cancelled = joined();
+        call(LENDER, "/contracts/" + cancelled + "/cancel", "{\"version\":0}")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+        call(LENDER, "/contracts/" + cancelled + "/cancel", "{\"version\":1}").andExpect(status().isOk())
+                .andExpect(content().json("{\"status\":\"CANCELLED\",\"endReason\":\"CONNECT_CANCELLED\"}"));
+        assertThat(output).doesNotContain("device-1", "device-2");
     }
 
     @ParameterizedTest
@@ -140,6 +158,9 @@ class ConnectApiTest {
             "/join                | {}",
             "/join                | {\"method\":\"QR\"}",
             "/join                | {\"method\":\"NFC\",\"myRole\":\"LENDER\"}",
+            "/contracts/1/confirm | {}",
+            "/contracts/1/confirm | {\"answer\":\"NO\"}",
+            "/contracts/1/approve | {\"answer\":\"NO\"}",
             "/contracts/1/cancel  | {}",
     })
     void 요청_값이_없거나_틀리면_400이다(String path, String body) throws Exception {
@@ -181,6 +202,19 @@ class ConnectApiTest {
                 .header(GatewayHeaders.USER_ID, userId).header(GatewayHeaders.USER_ROLE, "USER"));
     }
 
+    void 기기_헤더가_없으면_확인을_받지_않는다() throws Exception {
+        mockMvc.perform(post("/api/v1/contracts/1/confirm").contentType(MediaType.APPLICATION_JSON).content(YES)
+                        .header(GatewayHeaders.USER_ID, BORROWER).header(GatewayHeaders.USER_ROLE, "USER"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    private int joined() throws Exception {
+        String joined = call(LENDER, "/join", "{\"method\":\"QR\",\"myRole\":\"LENDER\"}")
+                .andReturn().getResponse().getContentAsString();
+        call(BORROWER, "/join/" + JsonPath.<String>read(joined, "$.token"), null).andExpect(status().isOk());
+        return JsonPath.read(joined, "$.contractId");
+    }
+
     private ResultActions detail(long userId, int contractId) throws Exception {
         return mockMvc.perform(get("/api/v1/contracts/" + contractId)
                 .header(GatewayHeaders.USER_ID, userId).header(GatewayHeaders.USER_ROLE, "USER"))
@@ -189,7 +223,8 @@ class ConnectApiTest {
 
     private ResultActions call(long userId, String path, String body) throws Exception {
         var request = post("/api/v1" + path.trim())
-                .header(GatewayHeaders.USER_ID, userId).header(GatewayHeaders.USER_ROLE, "USER");
+                .header(GatewayHeaders.USER_ID, userId).header(GatewayHeaders.USER_ROLE, "USER")
+                .header(GatewayHeaders.DEVICE_ID, "device-" + userId);
         return mockMvc.perform(body == null ? request
                 : request.contentType(MediaType.APPLICATION_JSON).content(body));
     }

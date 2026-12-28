@@ -25,9 +25,9 @@ public record SignalEvent(
 ) {
 
     /** 화면만 바꾸는 신호 */
-    public static SignalEvent screenOnly(SignalType type, Contract contract, Long targetUserId) {
+    public static SignalEvent screenOnly(SignalType type, Contract contract, Long... targetUserIds) {
         return new SignalEvent(type, contract.getId(), contract.getVersion(),
-                List.of(targetUserId), contract.getLenderId(), contract.getBorrowerId(), null, null);
+                List.of(targetUserIds), contract.getLenderId(), contract.getBorrowerId(), null, null);
     }
 
     /** 초대를 받았다는 신호. 받은 사람은 아직 당사자가 아니라 계약의 빈 자리에 넣어 싣는다. 문구에 보낸 사람의 가린 이름을 쓴다 */

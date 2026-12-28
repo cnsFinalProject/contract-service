@@ -14,12 +14,17 @@ import com.br.common.event.EventPublisher;
 import com.br.contract.TestcontainersConfiguration;
 import com.br.contract.client.UserClient;
 import com.br.contract.dto.CancelConnectResponse;
+import com.br.contract.dto.ConnectedResponse;
 import com.br.contract.dto.JoinResponse;
+import com.br.contract.dto.PeerConfirmResponse;
 import com.br.contract.dto.QrTokenResponse;
+import com.br.contract.dto.RejectConnectResponse;
 import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.EndReason;
+import com.br.contract.entity.PartyRole;
 import com.br.contract.repository.ContractRepository;
+import com.br.contract.repository.FaceToFaceRecordRepository;
 import com.br.contract.repository.QrIssueRepository;
 import java.time.Duration;
 import java.time.Instant;
@@ -83,6 +88,9 @@ class ConnectTransactionTest {
     @MockitoSpyBean
     private QrIssueRepository qrIssueRepository;
 
+    @MockitoSpyBean
+    private FaceToFaceRecordRepository faceToFaceRecordRepository;
+
     @Autowired
     private JdbcTemplate jdbc;
 
@@ -94,6 +102,8 @@ class ConnectTransactionTest {
         jdbc.update("delete from tb_otbx_evt_t");
         jdbc.update("delete from tb_ctrt_stts_hstry_l");
         jdbc.update("delete from tb_ctrt_m");
+        jdbc.update("delete from tb_ftf_rcd_l");
+        jdbc.update("delete from tb_ctpt_idnty_l");
         jdbc.update("delete from tb_qrcd_issu_l");
         jdbc.update("delete from tb_ctpt_lnkg_t");
     }
@@ -237,8 +247,8 @@ class ConnectTransactionTest {
                 .containsEntry("evt_type_cd", "signal").containsEntry("aggr_sn", contractId)
                 .containsEntry("telgm_cn", "{\"type\":\"CONNECT_JOINED\",\"contractId\":" + contractId
                         + ",\"version\":1,\"targetUserIds\":[" + LENDER + "],\"lenderUserId\":" + LENDER
-                        + ",\"borrowerUserId\":" + BORROWER + ","
-                        + "\"inPerson\":null,\"actorNameMasked\":null}");
+                        + ",\"borrowerUserId\":" + BORROWER + ",\"inPerson\":null,"
+                        + "\"actorNameMasked\":null}");
     }
 
     @Test
@@ -458,6 +468,196 @@ class ConnectTransactionTest {
                 CommonErrorCode.INVALID_STATE);
         assertWaitsThenRejected(cancel, joined -> connectTransaction.cancel(joined.contractId(), LENDER, 0),
                 CommonErrorCode.INVALID_STATE);
+    }
+
+    @Test
+    void 두_사람이_차례로_맞아요를_누르면_협상이_시작되고_대면_기록이_남는다() {
+        JoinResponse joined = connectTransaction.openByQr(LENDER);
+        long id = joined.contractId();
+        Instant joinedAt = scan(joined, BORROWER);
+
+        PeerConfirmResponse confirmed = connectTransaction.confirm(id, BORROWER, "device-b");
+
+        assertThat(confirmed.status()).isEqualTo(ContractStatus.PEER_CONFIRMED);
+        assertThat(contract(id)).containsEntry("stts_cd", "PEER_CONFIRMED").containsEntry("ver", 2);
+        assertThat(lastSignal()).contains("\"CONNECT_PEER_CONFIRMED\"", "\"targetUserIds\":[1]", "\"version\":2",
+                "\"lenderUserId\":1,\"borrowerUserId\":2");
+        assertThat(count("tb_ftf_rcd_l")).isZero();
+
+        assertThat(connectTransaction.approve(id, LENDER, "device-l"))
+                .isEqualTo(new ConnectedResponse(ContractStatus.NEGOTIATING, PartyRole.BORROWER));
+
+        assertThat(contract(id)).containsEntry("stts_cd", "NEGOTIATING").containsEntry("ver", 3);
+        assertThat(lastSignal()).contains("\"CONNECT_CONFIRMED\"", "\"targetUserIds\":[1,2]", "\"version\":3",
+                "\"lenderUserId\":1,\"borrowerUserId\":2");
+        assertThat(jdbc.queryForList("select mbr_sn, rspns_cd, istr_id from tb_ctpt_idnty_l order by sn"))
+                .extracting(r -> r.get("mbr_sn"), r -> r.get("rspns_cd"), r -> r.get("istr_id"))
+                .containsExactly(tuple(BORROWER, "YES", "device-b"), tuple(LENDER, "YES", "device-l"));
+        assertThat(jdbc.queryForList("select bfr_stts_cd, aftr_stts_cd, actr_sn from tb_ctrt_stts_hstry_l order by sn"))
+                .extracting(r -> r.get("bfr_stts_cd"), r -> r.get("aftr_stts_cd"), r -> r.get("actr_sn"))
+                .endsWith(tuple("PEER_JOINED", "PEER_CONFIRMED", BORROWER),
+                        tuple("PEER_CONFIRMED", "NEGOTIATING", LENDER));
+        assertThat(jdbc.queryForMap("select * from tb_ftf_rcd_l"))
+                .containsEntry("ctpt_lnkg_sn", contract(id).get("ctpt_lnkg_sn"))
+                .containsEntry("qrcd_issu_sn", qrs(id).getFirst().get("sn"))
+                .containsEntry("crdtr_sn", LENDER).containsEntry("dbtr_sn", BORROWER).containsEntry("scnr_sn", BORROWER)
+                .containsEntry("crdtr_istr_id", "device-l").containsEntry("dbtr_istr_id", "device-b");
+        // 연결 테이블의 확정 시각과 같고, 해시는 저장된 값만으로 다시 계산된다
+        assertThat(jdbc.queryForObject("select count(*) from tb_ftf_rcd_l f join tb_ctpt_lnkg_t l"
+                + " on l.sn = f.ctpt_lnkg_sn and l.cfmtn_dt = f.cfmtn_dt and l.stts_cd = 'CONFIRMED'"
+                + " join tb_qrcd_issu_l q on q.sn = f.qrcd_issu_sn and q.crt_dt = f.qrcd_issu_dt", Long.class)).isOne();
+        String utc = "date_format(%s, '%%Y-%%m-%%dT%%H:%%i:%%s.')";
+        String time = "concat(" + utc + ", lpad(floor(microsecond(%1$s) / 1000), 3, '0'), 'Z')";
+        assertThat(jdbc.queryForObject("select sha2(concat_ws('|', ctpt_lnkg_sn, qrcd_issu_sn, crdtr_sn, dbtr_sn,"
+                + " scnr_sn, crdtr_istr_id, dbtr_istr_id, " + time.formatted("qrcd_issu_dt") + ", "
+                + time.formatted("scan_dt") + ", " + time.formatted("cfmtn_dt") + "), 256) = rcd_hash"
+                + " from tb_ftf_rcd_l", Boolean.class)).isTrue();
+        assertThat(jdbc.queryForObject("select " + time.formatted("scan_dt") + " from tb_ftf_rcd_l", String.class))
+                .satisfies(at -> assertThat(Instant.parse(at)).isEqualTo(joinedAt));
+    }
+
+    @Test
+    void 자기_차례가_아니면_답할_수_없다() {
+        JoinResponse joined = connectTransaction.openByQr(LENDER);
+        long id = joined.contractId();
+        assertAnswerRejected(id, LENDER, CommonErrorCode.INVALID_STATE);   // 아직 아무도 찍지 않았다
+        scan(joined, BORROWER);
+        assertAnswerRejected(id, LENDER, CommonErrorCode.INVALID_STATE);   // 찍은 사람이 먼저다
+        assertAnswerRejected(id, STRANGER, CommonErrorCode.NOT_PARTY);
+        assertError(() -> connectTransaction.approve(id, BORROWER, "d"), CommonErrorCode.INVALID_STATE);
+
+        connectTransaction.confirm(id, BORROWER, "d");
+        assertAnswerRejected(id, BORROWER, CommonErrorCode.INVALID_STATE); // 이미 답했다
+        assertError(() -> connectTransaction.confirm(id, LENDER, "d"), CommonErrorCode.INVALID_STATE);
+
+        connectTransaction.approve(id, LENDER, "d");
+        assertAnswerRejected(id, LENDER, CommonErrorCode.INVALID_STATE);
+        assertAnswerRejected(-1L, LENDER, ContractErrorCode.CONTRACT_NOT_FOUND);
+    }
+
+    @Test
+    void 연_지_3분이_지나면_답할_수_없다() {
+        JoinResponse joined = connectTransaction.openByQr(LENDER);
+        scan(joined, BORROWER);
+        openedAgo(joined.contractId(), Duration.ofMinutes(3));
+        assertAnswerRejected(joined.contractId(), BORROWER, CommonErrorCode.INVALID_STATE);
+
+        openedAgo(joined.contractId(), Duration.ofSeconds(170));
+        connectTransaction.confirm(joined.contractId(), BORROWER, "d");
+        openedAgo(joined.contractId(), Duration.ofMinutes(3));
+        assertAnswerRejected(joined.contractId(), LENDER, CommonErrorCode.INVALID_STATE);
+    }
+
+    @Test
+    void 찍은_사람이_아니에요를_누르면_연결이_끝난다() {
+        JoinResponse joined = connectTransaction.openByQr(LENDER);
+        scan(joined, BORROWER);
+
+        assertThat(connectTransaction.reject(joined.contractId(), BORROWER, "device-b"))
+                .isEqualTo(new RejectConnectResponse(ContractStatus.CANCELLED, EndReason.CONNECT_REJECTED));
+
+        assertRejectedBy(joined.contractId(), "PEER_JOINED", BORROWER, "device-b", 2);
+        assertThat(lastSignal()).contains("\"CONNECT_REJECTED\"", "\"targetUserIds\":[1]", "\"version\":2",
+                "\"lenderUserId\":1,\"borrowerUserId\":2");
+    }
+
+    @Test
+    void 띄운_사람도_자기_차례에_아니에요를_누를_수_있다() {
+        JoinResponse joined = connectTransaction.openByQr(LENDER);
+        scan(joined, BORROWER);
+        connectTransaction.confirm(joined.contractId(), BORROWER, "device-b");
+
+        connectTransaction.reject(joined.contractId(), LENDER, "device-l");
+
+        assertRejectedBy(joined.contractId(), "PEER_CONFIRMED", LENDER, "device-l", 3);
+        assertThat(lastSignal()).contains("\"CONNECT_REJECTED\"", "\"targetUserIds\":[2]", "\"version\":3",
+                "\"lenderUserId\":1,\"borrowerUserId\":2");
+        assertThat(count("tb_ftf_rcd_l")).isZero();
+    }
+
+    @Test
+    void 대면_기록을_저장하지_못하면_연결도_되돌린다() {
+        JoinResponse joined = connectTransaction.openByQr(LENDER);
+        scan(joined, BORROWER);
+        connectTransaction.confirm(joined.contractId(), BORROWER, "device-b");
+
+        doThrow(new IllegalArgumentException("대면 기록 저장 실패")).when(faceToFaceRecordRepository).save(any());
+
+        assertThatThrownBy(() -> connectTransaction.approve(joined.contractId(), LENDER, "device-l"))
+                .hasMessage("대면 기록 저장 실패");
+
+        assertNotApproved(joined.contractId(), "PAIRED");
+    }
+
+    @Test
+    void 연결이_계약과_어긋나_있으면_승인을_모두_되돌린다() {
+        JoinResponse joined = connectTransaction.openByQr(LENDER);
+        scan(joined, BORROWER);
+        connectTransaction.confirm(joined.contractId(), BORROWER, "device-b");
+        jdbc.update("update tb_ctpt_lnkg_t set stts_cd = 'EXPIRED'");
+
+        assertThatThrownBy(() -> connectTransaction.approve(joined.contractId(), LENDER, "device-l"))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertNotApproved(joined.contractId(), "EXPIRED");
+    }
+
+    private void assertNotApproved(long contractId, String linkStatus) {
+        assertThat(contract(contractId)).containsEntry("stts_cd", "PEER_CONFIRMED").containsEntry("ver", 2);
+        assertThat(jdbc.queryForObject("select stts_cd from tb_ctpt_lnkg_t", String.class)).isEqualTo(linkStatus);
+        assertThat(count("tb_ctpt_idnty_l")).isOne();
+        assertThat(count("tb_ftf_rcd_l")).isZero();
+        assertThat(count("tb_ctrt_stts_hstry_l")).isEqualTo(3);
+        assertThat(count("tb_otbx_evt_t")).isEqualTo(2);
+    }
+
+    @Test
+    void 승인과_취소가_겹치면_먼저_온_것만_된다() {
+        JoinResponse joined = connectTransaction.openByQr(LENDER);
+        long id = joined.contractId();
+        scan(joined, BORROWER);
+        connectTransaction.confirm(id, BORROWER, "d");
+
+        CompletableFuture<Object> waiting = transaction.execute(status -> {
+            connectTransaction.cancel(id, BORROWER, 2);
+            CompletableFuture<Object> started =
+                    CompletableFuture.supplyAsync(() -> connectTransaction.approve(id, LENDER, "d"));
+            assertThat(started).failsWithin(Duration.ofMillis(500)).withThrowableOfType(TimeoutException.class);
+            return started;
+        });
+
+        assertThat(waiting).failsWithin(10, TimeUnit.SECONDS).withThrowableOfType(ExecutionException.class)
+                .havingCause().isInstanceOfSatisfying(BusinessException.class,
+                        e -> assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.INVALID_STATE));
+        assertThat(contract(id)).containsEntry("stts_cd", "CANCELLED");
+        assertThat(count("tb_ftf_rcd_l")).isZero();
+    }
+
+    /** 확인, 승인, 거절이 모두 거절되고 아무것도 바뀌지 않는다 */
+    private void assertAnswerRejected(long contractId, long userId, ErrorCode code) {
+        var before = jdbc.queryForList("select * from tb_ctrt_m");
+        long answers = count("tb_ctpt_idnty_l");
+
+        assertError(() -> connectTransaction.confirm(contractId, userId, "d"), code);
+        assertError(() -> connectTransaction.approve(contractId, userId, "d"), code);
+        assertError(() -> connectTransaction.reject(contractId, userId, "d"), code);
+
+        assertThat(jdbc.queryForList("select * from tb_ctrt_m")).isEqualTo(before);
+        assertThat(count("tb_ctpt_idnty_l")).isEqualTo(answers);
+    }
+
+    private void assertRejectedBy(long contractId, String from, long userId, String deviceId, int version) {
+        assertThat(contract(contractId)).containsEntry("stts_cd", "CANCELLED")
+                .containsEntry("end_rsn_cd", "CONNECT_REJECTED").containsEntry("ver", version);
+        assertThat(jdbc.queryForObject("select stts_cd from tb_ctpt_lnkg_t", String.class)).isEqualTo("REJECTED");
+        assertThat(jdbc.queryForMap("select * from tb_ctpt_idnty_l where rspns_cd = 'NO'"))
+                .containsEntry("mbr_sn", userId).containsEntry("istr_id", deviceId);
+        assertThat(jdbc.queryForMap("select * from tb_ctrt_stts_hstry_l where aftr_stts_cd = 'CANCELLED'"))
+                .containsEntry("bfr_stts_cd", from).containsEntry("actr_sn", userId);
+    }
+
+    private String lastSignal() {
+        return jdbc.queryForObject("select telgm_cn from tb_otbx_evt_t order by sn desc limit 1", String.class);
     }
 
     private void assertCancelled(long contractId, String from, long userId, int version) {
