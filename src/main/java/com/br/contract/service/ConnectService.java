@@ -38,10 +38,7 @@ public class ConnectService {
     private final ConnectTransaction connectTransaction;
     private final UserClient userClient;
 
-    /**
-     * API-CTR-04. 초대면 상대와 내 이름을 user에서 받은 뒤에 저장한다. user가 답하지 않으면 남는 것이 없다.
-     * gateway가 X-Client-Ip를 덮어쓰는 버전보다 먼저 배포하지 않는다. 앱이 꾸민 IP가 답한 기록에 남는다.
-     */
+    /** API-CTR-04. 초대면 상대와 내 이름을 user에서 받은 뒤에 저장한다. user가 답하지 않으면 남는 것이 없다 */
     public JoinResponse join(Long userId, JoinRequest request) {
         if (request.method() == ConnectMethod.INVITE) {
             UserLookupResponse invitee = lookUpInvitee(userId, request.inviteeLoginId());
@@ -139,15 +136,15 @@ public class ConnectService {
     }
 
     /** API-CTR-13 */
-    public ConnectedResponse acceptInvite(Long contractId, Long userId, String deviceId, String ipAddress) {
+    public ConnectedResponse acceptInvite(Long contractId, Long userId, String deviceId) {
         requireDeviceId(deviceId);
-        return connectTransaction.acceptInvite(contractId, userId, deviceId, ipAddress);
+        return connectTransaction.acceptInvite(contractId, userId, deviceId);
     }
 
     /** API-CTR-14 */
-    public DeclineInviteResponse declineInvite(Long contractId, Long userId, String deviceId, String ipAddress) {
+    public DeclineInviteResponse declineInvite(Long contractId, Long userId, String deviceId) {
         requireDeviceId(deviceId);
-        return connectTransaction.declineInvite(contractId, userId, deviceId, ipAddress);
+        return connectTransaction.declineInvite(contractId, userId, deviceId);
     }
 
     /** X-Device-Id 헤더. 앱이 모든 요청에 싣고, DB 컬럼은 64자다 */

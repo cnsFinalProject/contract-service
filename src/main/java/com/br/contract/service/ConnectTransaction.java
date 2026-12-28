@@ -124,7 +124,7 @@ public class ConnectTransaction {
 
     /** API-CTR-13. 받은 사람이 당사자가 되고 바로 협상이 시작된다. 중간 상태가 없다 */
     @Transactional
-    public ConnectedResponse acceptInvite(Long contractId, Long userId, String deviceId, String ipAddress) {
+    public ConnectedResponse acceptInvite(Long contractId, Long userId, String deviceId) {
         Contract contract = contractRepository.findByIdForUpdate(contractId)
                 .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
         Invite invite = findOpenInvite(contract, userId);
@@ -138,8 +138,7 @@ public class ConnectTransaction {
         requireOneRow(contractRepository.acceptInvite(contractId, userId, actor), contractId);
         requireOneRow(peerLinkRepository.confirmInvite(linkId, userId, now, actor), contractId);
         requireOneRow(inviteRepository.accept(invite.getId(), now, actor), contractId);
-        confirmationRepository.save(
-                PeerConfirmation.ofInvite(linkId, userId, PeerAnswer.YES, now, deviceId, ipAddress));
+        confirmationRepository.save(PeerConfirmation.of(linkId, userId, PeerAnswer.YES, now, deviceId));
         historyRepository.save(ContractStatusHistory.byUser(
                 contractId, ContractStatus.WAITING_PEER, ContractStatus.NEGOTIATING, userId));
         publishSignal(SignalType.CONNECT_CONFIRMED, contractId, invite.getSenderId(), userId);
@@ -150,7 +149,7 @@ public class ConnectTransaction {
 
     /** API-CTR-14. 받은 사람은 끝까지 당사자가 되지 않는다. 열지 않은 초대도 거절할 수 있다 */
     @Transactional
-    public DeclineInviteResponse declineInvite(Long contractId, Long userId, String deviceId, String ipAddress) {
+    public DeclineInviteResponse declineInvite(Long contractId, Long userId, String deviceId) {
         Contract contract = contractRepository.findByIdForUpdate(contractId)
                 .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
         Invite invite = findOpenInvite(contract, userId);
@@ -161,8 +160,7 @@ public class ConnectTransaction {
                 EndReason.INVITE_DECLINED, now, actor), contractId);
         requireOneRow(peerLinkRepository.close(linkId, PeerLinkStatus.REJECTED, actor), contractId);
         requireOneRow(inviteRepository.close(invite.getId(), InviteStatus.DECLINED, now, actor), contractId);
-        confirmationRepository.save(
-                PeerConfirmation.ofInvite(linkId, userId, PeerAnswer.NO, now, deviceId, ipAddress));
+        confirmationRepository.save(PeerConfirmation.of(linkId, userId, PeerAnswer.NO, now, deviceId));
         historyRepository.save(ContractStatusHistory.byUser(
                 contractId, ContractStatus.WAITING_PEER, ContractStatus.CANCELLED, userId));
         publishSignal(SignalType.CONNECT_REJECTED, contractId, invite.getSenderId());

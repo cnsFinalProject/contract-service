@@ -57,7 +57,6 @@ class InviteTransactionTest {
     private static final long RECEIVER = 2L;
     private static final long STRANGER = 3L;
     private static final String DEVICE = "device-2";
-    private static final String IP = "203.0.113.7";
 
     @Autowired
     private ConnectTransaction connectTransaction;
@@ -207,7 +206,7 @@ class InviteTransactionTest {
         Instant openedAt = inviteTime("opn_dt");
         boolean lender = senderRole == PartyRole.LENDER;
 
-        ConnectedResponse accepted = connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE, IP);
+        ConnectedResponse accepted = connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE);
 
         assertThat(accepted).isEqualTo(new ConnectedResponse(ContractStatus.NEGOTIATING, PartyRole.BORROWER));
         assertThat(contract(contractId)).containsEntry("stts_cd", "NEGOTIATING").containsEntry("ver", 1)
@@ -221,8 +220,7 @@ class InviteTransactionTest {
         assertThat(inviteTime("opn_dt")).isEqualTo(openedAt);
         assertThat(inviteTime("end_dt")).isNotNull();
         assertThat(jdbc.queryForMap("select * from tb_ctpt_idnty_l")).containsEntry("mbr_sn", RECEIVER)
-                .containsEntry("rspns_cd", "YES").containsEntry("istr_id", DEVICE)
-                .containsEntry("ip_addr", IP);
+                .containsEntry("rspns_cd", "YES").containsEntry("istr_id", DEVICE);
         assertThat(jdbc.queryForMap("select * from tb_ctrt_stts_hstry_l where aftr_stts_cd = 'NEGOTIATING'"))
                 .containsEntry("bfr_stts_cd", "WAITING_PEER").containsEntry("actr_sn", RECEIVER);
         assertThat(lastSignal()).isEqualTo("{\"type\":\"CONNECT_CONFIRMED\",\"contractId\":" + contractId
@@ -238,7 +236,7 @@ class InviteTransactionTest {
     void 열지_않은_초대는_수락할_수_없다() {
         long contractId = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
 
-        assertError(() -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE, IP),
+        assertError(() -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE),
                 CommonErrorCode.INVALID_STATE);
 
         assertUntouched(contractId, "SENT");
@@ -252,7 +250,7 @@ class InviteTransactionTest {
             connectTransaction.openInvite(contractId, RECEIVER);
         }
 
-        assertThat(connectTransaction.declineInvite(contractId, RECEIVER, DEVICE, IP).status())
+        assertThat(connectTransaction.declineInvite(contractId, RECEIVER, DEVICE).status())
                 .isEqualTo(ContractStatus.CANCELLED);
 
         assertThat(contract(contractId)).containsEntry("stts_cd", "CANCELLED").containsEntry("ver", 1)
@@ -265,8 +263,7 @@ class InviteTransactionTest {
         assertThat(inviteTime("opn_dt") != null).isEqualTo(opened);
         assertThat(inviteTime("end_dt")).isNotNull();
         assertThat(jdbc.queryForMap("select * from tb_ctpt_idnty_l")).containsEntry("mbr_sn", RECEIVER)
-                .containsEntry("rspns_cd", "NO").containsEntry("istr_id", DEVICE)
-                .containsEntry("ip_addr", IP);
+                .containsEntry("rspns_cd", "NO").containsEntry("istr_id", DEVICE);
         assertThat(jdbc.queryForMap("select * from tb_ctrt_stts_hstry_l where aftr_stts_cd = 'CANCELLED'"))
                 .containsEntry("bfr_stts_cd", "WAITING_PEER").containsEntry("actr_sn", RECEIVER);
         assertThat(lastSignal()).isEqualTo("{\"type\":\"CONNECT_REJECTED\",\"contractId\":" + contractId
@@ -280,8 +277,8 @@ class InviteTransactionTest {
         long contractId = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
         connectTransaction.openInvite(contractId, RECEIVER);
 
-        assertWaitsThenRejected(() -> connectTransaction.declineInvite(contractId, RECEIVER, DEVICE, IP),
-                () -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE, IP), CommonErrorCode.INVALID_STATE);
+        assertWaitsThenRejected(() -> connectTransaction.declineInvite(contractId, RECEIVER, DEVICE),
+                () -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE), CommonErrorCode.INVALID_STATE);
 
         assertThat(contract(contractId)).containsEntry("stts_cd", "CANCELLED").containsEntry("crdtr_sn", SENDER)
                 .containsEntry("dbtr_sn", null);
@@ -293,8 +290,8 @@ class InviteTransactionTest {
         long contractId = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
         connectTransaction.openInvite(contractId, RECEIVER);
 
-        assertWaitsThenRejected(() -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE, IP),
-                () -> connectTransaction.acceptInvite(contractId, RECEIVER, "device-3", IP),
+        assertWaitsThenRejected(() -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE),
+                () -> connectTransaction.acceptInvite(contractId, RECEIVER, "device-3"),
                 CommonErrorCode.INVALID_STATE);
 
         assertThat(contract(contractId)).containsEntry("stts_cd", "NEGOTIATING").containsEntry("ver", 1);
@@ -307,20 +304,10 @@ class InviteTransactionTest {
         connectTransaction.openInvite(contractId, RECEIVER);
 
         // 컬럼 길이(64자)를 넘겨 답한 기록의 저장이 실패하게 한다
-        assertThatThrownBy(() -> connectTransaction.acceptInvite(contractId, RECEIVER, "d".repeat(65), IP))
+        assertThatThrownBy(() -> connectTransaction.acceptInvite(contractId, RECEIVER, "d".repeat(65)))
                 .isInstanceOf(DataIntegrityViolationException.class);
 
         assertUntouched(contractId, "OPENED");
-    }
-
-    @Test
-    void IP가_넘어오지_않아도_답을_받고_IP만_비운다() {
-        long contractId = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
-
-        connectTransaction.declineInvite(contractId, RECEIVER, DEVICE, null);
-
-        assertThat(jdbc.queryForMap("select * from tb_ctpt_idnty_l")).containsEntry("rspns_cd", "NO")
-                .containsEntry("istr_id", DEVICE).containsEntry("ip_addr", null);
     }
 
     @ParameterizedTest
@@ -358,9 +345,9 @@ class InviteTransactionTest {
     void 수락했거나_거절한_초대는_거둘_수_없다() {
         long accepted = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
         connectTransaction.openInvite(accepted, RECEIVER);
-        connectTransaction.acceptInvite(accepted, RECEIVER, DEVICE, IP);
+        connectTransaction.acceptInvite(accepted, RECEIVER, DEVICE);
         long declined = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
-        connectTransaction.declineInvite(declined, RECEIVER, DEVICE, IP);
+        connectTransaction.declineInvite(declined, RECEIVER, DEVICE);
 
         assertError(() -> connectTransaction.cancel(accepted, SENDER, 1), CommonErrorCode.INVALID_STATE);
         assertError(() -> connectTransaction.cancel(declined, SENDER, 1), CommonErrorCode.INVALID_STATE);
@@ -393,7 +380,7 @@ class InviteTransactionTest {
         long contractId = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
         connectTransaction.openInvite(contractId, RECEIVER);
 
-        assertWaitsThenRejected(() -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE, IP),
+        assertWaitsThenRejected(() -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE),
                 () -> connectTransaction.cancel(contractId, SENDER, 0), CommonErrorCode.INVALID_STATE);
 
         assertThat(contract(contractId)).containsEntry("stts_cd", "NEGOTIATING");
@@ -407,8 +394,8 @@ class InviteTransactionTest {
 
         List<Supplier<Object>> late = List.of(
                 () -> connectTransaction.openInvite(contractId, RECEIVER),
-                () -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE, IP),
-                () -> connectTransaction.declineInvite(contractId, RECEIVER, DEVICE, IP));
+                () -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE),
+                () -> connectTransaction.declineInvite(contractId, RECEIVER, DEVICE));
         List<CompletableFuture<Object>> waiting = transaction.execute(status -> {
             connectTransaction.cancel(contractId, SENDER, 0);
             List<CompletableFuture<Object>> started = late.stream().map(CompletableFuture::supplyAsync).toList();
@@ -443,8 +430,8 @@ class InviteTransactionTest {
     private void assertAllRejected(long contractId, long userId, ErrorCode code) {
         assertError(() -> connectTransaction.findInviteSender(contractId, userId), code);
         assertError(() -> connectTransaction.openInvite(contractId, userId), code);
-        assertError(() -> connectTransaction.acceptInvite(contractId, userId, DEVICE, IP), code);
-        assertError(() -> connectTransaction.declineInvite(contractId, userId, DEVICE, IP), code);
+        assertError(() -> connectTransaction.acceptInvite(contractId, userId, DEVICE), code);
+        assertError(() -> connectTransaction.declineInvite(contractId, userId, DEVICE), code);
     }
 
     private void assertUntouched(long contractId, String inviteStatus) {

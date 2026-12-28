@@ -232,9 +232,9 @@ class ConnectApiTest {
                 .andExpect(jsonPath("$.peer.loginId").value("fake2")).andExpect(jsonPath("$.peer.name").value("가**"))
                 .andExpect(jsonPath("$.endedByRole").value("LENDER"));
 
-        assertThat(jdbc.queryForList("select concat(rspns_cd, ' ', istr_id, ' ', ip_addr) from tb_ctpt_idnty_l order by sn",
-                String.class)).containsExactly("YES device-2 203.0.113.7", "NO device-2 203.0.113.7");
-        assertThat(output).doesNotContain("fake2", "가짜", "가**", "device-2", "203.0.113.7");
+        assertThat(jdbc.queryForList("select concat(rspns_cd, ' ', istr_id) from tb_ctpt_idnty_l order by sn",
+                String.class)).containsExactly("YES device-2", "NO device-2");
+        assertThat(output).doesNotContain("fake2", "가짜", "가**", "device-2");
     }
 
     @Test
@@ -297,7 +297,7 @@ class ConnectApiTest {
     private ResultActions answer(int contractId, String answer) throws Exception {
         return mockMvc.perform(post("/api/v1/contracts/" + contractId + "/invite/" + answer)
                 .header(GatewayHeaders.USER_ID, BORROWER).header(GatewayHeaders.USER_ROLE, "USER")
-                .header(GatewayHeaders.DEVICE_ID, "device-" + BORROWER).header("X-Client-Ip", "203.0.113.7"));
+                .header(GatewayHeaders.DEVICE_ID, "device-" + BORROWER));
     }
 
     private ResultActions invite(long userId, int contractId) throws Exception {
