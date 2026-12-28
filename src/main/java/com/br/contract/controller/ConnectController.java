@@ -2,11 +2,15 @@ package com.br.contract.controller;
 
 import com.br.common.auth.AuthUser;
 import com.br.common.auth.CurrentUser;
+import com.br.contract.dto.AnswerRequest;
 import com.br.contract.dto.CancelConnectRequest;
 import com.br.contract.dto.CancelConnectResponse;
+import com.br.contract.dto.ConnectedResponse;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
+import com.br.contract.dto.PeerConfirmResponse;
 import com.br.contract.dto.QrTokenResponse;
+import com.br.contract.dto.RejectConnectResponse;
 import com.br.contract.dto.ScanResponse;
 import com.br.contract.service.ConnectService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -21,7 +25,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** TODO(3.3.2.1): 확인, 승인, 거절(API-CTR-07~09)은 기기 번호 컬럼(V9)이 들어오면 더한다 */
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
@@ -47,6 +50,26 @@ public class ConnectController {
     @PostMapping("/join/{token}")
     public ScanResponse scan(@CurrentUser AuthUser user, @PathVariable String token) {
         return connectService.scan(token, user.userId());
+    }
+
+    @Operation(summary = "API-CTR-07 / F-CTR-06 상대 확인")
+    @PostMapping("/contracts/{contractId}/confirm")
+    public PeerConfirmResponse confirm(
+            @CurrentUser AuthUser user, @PathVariable Long contractId, @Valid @RequestBody AnswerRequest request) {
+        return connectService.confirm(contractId, user.userId(), user.deviceId());
+    }
+
+    @Operation(summary = "API-CTR-08 / F-CTR-06 연결 승인")
+    @PostMapping("/contracts/{contractId}/approve")
+    public ConnectedResponse approve(
+            @CurrentUser AuthUser user, @PathVariable Long contractId, @Valid @RequestBody AnswerRequest request) {
+        return connectService.approve(contractId, user.userId(), user.deviceId());
+    }
+
+    @Operation(summary = "API-CTR-09 / F-CTR-06, F-CTR-09 연결 거절")
+    @PostMapping("/contracts/{contractId}/reject")
+    public RejectConnectResponse reject(@CurrentUser AuthUser user, @PathVariable Long contractId) {
+        return connectService.reject(contractId, user.userId(), user.deviceId());
     }
 
     @Operation(summary = "API-CTR-10 / F-CTR-06, F-CTR-07 연결 취소")

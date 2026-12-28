@@ -1,6 +1,7 @@
 package com.br.contract.repository;
 
 import com.br.contract.entity.QrIssue;
+import com.br.contract.entity.QrIssueStatus;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -10,6 +11,9 @@ import org.springframework.data.jpa.repository.Query;
 public interface QrIssueRepository extends JpaRepository<QrIssue, Long> {
 
     Optional<QrIssue> findByTokenHash(String tokenHash);
+
+    /** 찍힌 QR은 연결마다 많아야 하나다 */
+    Optional<QrIssue> findByLinkIdAndStatus(Long linkId, QrIssueStatus status);
 
     /**
      * 상대가 찍은 QR로 남긴다.

@@ -5,10 +5,13 @@ import com.br.common.error.CommonErrorCode;
 import com.br.contract.client.UserClient;
 import com.br.contract.dto.CancelConnectRequest;
 import com.br.contract.dto.CancelConnectResponse;
+import com.br.contract.dto.ConnectedResponse;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
+import com.br.contract.dto.PeerConfirmResponse;
 import com.br.contract.dto.PeerResponse;
 import com.br.contract.dto.QrTokenResponse;
+import com.br.contract.dto.RejectConnectResponse;
 import com.br.contract.dto.ScanResponse;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
@@ -52,8 +55,33 @@ public class ConnectService {
         return new ScanResponse(contract.getId(), lender, joinedAt);
     }
 
+    /** API-CTR-07 */
+    public PeerConfirmResponse confirm(Long contractId, Long userId, String deviceId) {
+        requireDeviceId(deviceId);
+        return connectTransaction.confirm(contractId, userId, deviceId);
+    }
+
+    /** API-CTR-08 */
+    public ConnectedResponse approve(Long contractId, Long userId, String deviceId) {
+        requireDeviceId(deviceId);
+        return connectTransaction.approve(contractId, userId, deviceId);
+    }
+
+    /** API-CTR-09 */
+    public RejectConnectResponse reject(Long contractId, Long userId, String deviceId) {
+        requireDeviceId(deviceId);
+        return connectTransaction.reject(contractId, userId, deviceId);
+    }
+
     /** API-CTR-10 */
     public CancelConnectResponse cancel(Long contractId, Long userId, CancelConnectRequest request) {
         return connectTransaction.cancel(contractId, userId, request.version());
+    }
+
+    /** X-Device-Id 헤더. 앱이 모든 요청에 싣고, DB 컬럼은 64자다 */
+    private static void requireDeviceId(String deviceId) {
+        if (deviceId == null || deviceId.isBlank() || deviceId.length() > 64) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+        }
     }
 }

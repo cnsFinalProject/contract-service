@@ -1,11 +1,8 @@
 package com.br.contract.service;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import com.br.contract.util.Sha256;
 import java.security.SecureRandom;
 import java.util.Base64;
-import java.util.HexFormat;
 
 /** QR에 넣는 값. 원문은 앱에만 주고 DB와 로그에는 남기지 않는다. */
 final class QrTokens {
@@ -24,11 +21,6 @@ final class QrTokens {
 
     /** DB에 저장하고 찾을 때 쓰는 SHA-256. 소문자 16진수 64자 */
     static String hash(String token) {
-        try {
-            byte[] hash = MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e); // SHA-256은 모든 JVM에 있다
-        }
+        return Sha256.hex(token);
     }
 }
