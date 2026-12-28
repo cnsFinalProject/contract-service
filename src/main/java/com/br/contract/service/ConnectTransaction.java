@@ -78,7 +78,7 @@ public class ConnectTransaction {
         Instant expiresAt = now().plus(INVITE_TTL);
         inviteRepository.save(Invite.send(link.getId(), senderId, receiverId, expiresAt));
         eventPublisher.publish("signal", contract.getId().toString(),
-                SignalEvent.invited(contract.getId(), contract.getVersion(), receiverId, senderNameMasked));
+                SignalEvent.invited(contract, receiverId, senderRole.opposite(), senderNameMasked));
 
         log.info("계약 상태 변경 contractId={} from=null to={}", contract.getId(), contract.getStatus());
         return new JoinResponse(contract.getId(), contract.getStatus(), null, null, expiresAt);
@@ -107,8 +107,7 @@ public class ConnectTransaction {
             requireOneRow(inviteRepository.open(invite.getId(), now(), Auditor.current()), contractId);
         }
         PeerLink link = peerLinkRepository.findById(contract.getLinkId()).orElseThrow();
-        PartyRole receiverRole = link.getRequesterRole() == PartyRole.LENDER ? PartyRole.BORROWER : PartyRole.LENDER;
-        return new OpenedInvite(receiverRole, invite.getExpiresAt());
+        return new OpenedInvite(link.getRequesterRole().opposite(), invite.getExpiresAt());
     }
 
     /** API-CTR-05. 상태가 그대로라 계약의 version은 올리지 않는다. 올리면 띄운 사람의 취소가 30초마다 막힌다 */
@@ -234,11 +233,11 @@ public class ConnectTransaction {
                 contractId, ContractStatus.WAITING_PEER, ContractStatus.PEER_JOINED);
     }
 
-    /** 상태를 바꾼 뒤에 부른다. UPDATE 문이 올린 version을 다시 읽어 싣는다 */
+    /** 상태를 바꾼 뒤에 부른다. UPDATE 문이 바꾼 version과 당사자를 다시 읽어 싣는다 */
     private void publishSignal(SignalType type, Long contractId, Long targetUserId) {
-        int version = contractRepository.findById(contractId).orElseThrow().getVersion();
+        Contract contract = contractRepository.findById(contractId).orElseThrow();
         eventPublisher.publish("signal", contractId.toString(),
-                SignalEvent.screenOnly(type, contractId, version, targetUserId));
+                SignalEvent.screenOnly(type, contract, targetUserId));
     }
 
     private QrIssue findQr(String token) {
