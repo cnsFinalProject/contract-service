@@ -422,14 +422,6 @@ class ConnectTransactionTest {
     }
 
     @Test
-    void 초대로_연_연결은_아직_끊지_않는다() {
-        long contractId = connectTransaction.openByQr(LENDER).contractId();
-        jdbc.update("update tb_ctpt_lnkg_t set mth_cd = 'INVITE'");
-
-        assertCancelRejected(contractId, LENDER, 0, CommonErrorCode.INVALID_STATE);
-    }
-
-    @Test
     void 당사자가_아니거나_없는_계약이면_끊을_수_없다() {
         long contractId = connectTransaction.openByQr(LENDER).contractId();
 

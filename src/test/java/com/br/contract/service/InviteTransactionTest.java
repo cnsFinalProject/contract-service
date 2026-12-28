@@ -9,12 +9,15 @@ import com.br.common.error.ErrorCode;
 import com.br.common.event.EventPublisher;
 import com.br.contract.TestcontainersConfiguration;
 import com.br.contract.client.UserClient;
+import com.br.contract.dto.CancelConnectResponse;
 import com.br.contract.dto.ConnectedResponse;
 import com.br.contract.dto.JoinResponse;
 import com.br.contract.entity.ContractStatus;
+import com.br.contract.entity.EndReason;
 import com.br.contract.entity.PartyRole;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -26,6 +29,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -319,24 +323,104 @@ class InviteTransactionTest {
                 .containsEntry("istr_id", DEVICE).containsEntry("ip_addr", null);
     }
 
+    @ParameterizedTest
+    @CsvSource({"LENDER,true", "LENDER,false", "BORROWER,true", "BORROWER,false"})
+    void 보낸_사람은_수락하기_전이면_열어_본_초대도_거둘_수_있다(PartyRole senderRole, boolean opened) {
+        long contractId = connectTransaction.sendInvite(SENDER, senderRole, RECEIVER, "가*").contractId();
+        if (opened) {
+            connectTransaction.openInvite(contractId, RECEIVER);
+        }
+        boolean lender = senderRole == PartyRole.LENDER;
+
+        assertThat(connectTransaction.cancel(contractId, SENDER, 0))
+                .isEqualTo(new CancelConnectResponse(ContractStatus.CANCELLED, EndReason.INVITE_WITHDRAWN));
+
+        // 받은 사람은 당사자가 되지 않는다
+        assertThat(contract(contractId)).containsEntry("stts_cd", "CANCELLED").containsEntry("ver", 1)
+                .containsEntry("end_rsn_cd", "INVITE_WITHDRAWN")
+                .containsEntry("crdtr_sn", lender ? SENDER : null).containsEntry("dbtr_sn", lender ? null : SENDER);
+        assertThat(contract(contractId).get("rtrcn_dt")).isNotNull();
+        assertThat(link()).containsEntry("stts_cd", "CANCELLED").containsEntry("ctpt_sn", null);
+        assertThat(invite()).containsEntry("stts_cd", "WITHDRAWN");
+        assertThat(inviteTime("opn_dt") != null).isEqualTo(opened);
+        assertThat(inviteTime("end_dt")).isNotNull();
+        assertThat(count("tb_ctpt_idnty_l")).isZero();
+        assertThat(jdbc.queryForMap("select * from tb_ctrt_stts_hstry_l where aftr_stts_cd = 'CANCELLED'"))
+                .containsEntry("bfr_stts_cd", "WAITING_PEER").containsEntry("actr_sn", SENDER);
+        assertThat(lastSignal()).isEqualTo("{\"type\":\"CONNECT_CANCELLED\",\"contractId\":" + contractId
+                + ",\"version\":1,\"targetUserIds\":[" + RECEIVER + "],\"lenderUserId\":" + (lender ? SENDER : RECEIVER)
+                + ",\"borrowerUserId\":" + (lender ? RECEIVER : SENDER) + ",\"inPerson\":null,\"actorNameMasked\":null}");
+        assertAllRejected(contractId, RECEIVER, ContractErrorCode.INVITE_WITHDRAWN);
+        assertError(() -> connectTransaction.cancel(contractId, SENDER, 1), CommonErrorCode.INVALID_STATE);
+    }
+
     @Test
-    void 계약을_잠그고_거두는_중에_열면_기다렸다가_거둔_초대로_답한다() {
+    void 수락했거나_거절한_초대는_거둘_수_없다() {
+        long accepted = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
+        connectTransaction.openInvite(accepted, RECEIVER);
+        connectTransaction.acceptInvite(accepted, RECEIVER, DEVICE, IP);
+        long declined = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
+        connectTransaction.declineInvite(declined, RECEIVER, DEVICE, IP);
+
+        assertError(() -> connectTransaction.cancel(accepted, SENDER, 1), CommonErrorCode.INVALID_STATE);
+        assertError(() -> connectTransaction.cancel(declined, SENDER, 1), CommonErrorCode.INVALID_STATE);
+
+        assertThat(contract(accepted)).containsEntry("stts_cd", "NEGOTIATING");
+        assertThat(contract(declined)).containsEntry("end_rsn_cd", "INVITE_DECLINED");
+    }
+
+    @Test
+    void 삼_분이_지나_답할_수_없는_초대도_보낸_사람은_거둘_수_있다() {
+        long contractId = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
+        expire();
+
+        assertThat(connectTransaction.cancel(contractId, SENDER, 0).endReason()).isEqualTo(EndReason.INVITE_WITHDRAWN);
+        assertThat(invite()).containsEntry("stts_cd", "WITHDRAWN");
+    }
+
+    @Test
+    void 받은_사람은_초대를_거둘_수_없고_보낸_사람도_version이_다르면_못_거둔다() {
         long contractId = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
 
-        // TODO(3.3.2.2): 거두기가 생기면 cancel을 부르게 바꾼다
-        CompletableFuture<Object> waiting = transaction.execute(status -> {
-            jdbc.queryForMap("select sn from tb_ctrt_m where sn = ? for update", contractId);
-            CompletableFuture<Object> started =
-                    CompletableFuture.supplyAsync(() -> connectTransaction.openInvite(contractId, RECEIVER));
-            assertThat(started).failsWithin(Duration.ofMillis(500)).withThrowableOfType(TimeoutException.class);
-            end("WITHDRAWN");
+        assertError(() -> connectTransaction.cancel(contractId, RECEIVER, 0), CommonErrorCode.NOT_PARTY);
+        assertError(() -> connectTransaction.cancel(contractId, SENDER, 1), ContractErrorCode.VERSION_CONFLICT);
+
+        assertUntouched(contractId, "SENT");
+    }
+
+    @Test
+    void 수락하는_중에_거두면_기다렸다가_거절한다() {
+        long contractId = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
+        connectTransaction.openInvite(contractId, RECEIVER);
+
+        assertWaitsThenRejected(() -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE, IP),
+                () -> connectTransaction.cancel(contractId, SENDER, 0), CommonErrorCode.INVALID_STATE);
+
+        assertThat(contract(contractId)).containsEntry("stts_cd", "NEGOTIATING");
+        assertThat(invite()).containsEntry("stts_cd", "ACCEPTED");
+    }
+
+    @Test
+    void 거두는_중에_열거나_수락하거나_거절하면_기다렸다가_거둔_초대로_답한다() {
+        long contractId = connectTransaction.sendInvite(SENDER, PartyRole.LENDER, RECEIVER, "가*").contractId();
+        connectTransaction.openInvite(contractId, RECEIVER);
+
+        List<Supplier<Object>> late = List.of(
+                () -> connectTransaction.openInvite(contractId, RECEIVER),
+                () -> connectTransaction.acceptInvite(contractId, RECEIVER, DEVICE, IP),
+                () -> connectTransaction.declineInvite(contractId, RECEIVER, DEVICE, IP));
+        List<CompletableFuture<Object>> waiting = transaction.execute(status -> {
+            connectTransaction.cancel(contractId, SENDER, 0);
+            List<CompletableFuture<Object>> started = late.stream().map(CompletableFuture::supplyAsync).toList();
+            started.forEach(call -> assertThat(call).failsWithin(Duration.ofMillis(500))
+                    .withThrowableOfType(TimeoutException.class));
             return started;
         });
 
-        assertThat(waiting).failsWithin(10, TimeUnit.SECONDS).withThrowableOfType(ExecutionException.class)
-                .havingCause().isInstanceOfSatisfying(BusinessException.class,
-                        e -> assertThat(e.getErrorCode()).isEqualTo(ContractErrorCode.INVITE_WITHDRAWN));
-        assertThat(invite()).containsEntry("stts_cd", "WITHDRAWN").containsEntry("opn_dt", null);
+        waiting.forEach(call -> assertFailedWith(call, ContractErrorCode.INVITE_WITHDRAWN));
+        assertThat(contract(contractId)).containsEntry("stts_cd", "CANCELLED")
+                .containsEntry("end_rsn_cd", "INVITE_WITHDRAWN").containsEntry("ver", 1);
+        assertThat(count("tb_ctpt_idnty_l")).isZero();
     }
 
     /** 먼저 온 요청이 커밋하기 전에 다음 요청이 온다 */
@@ -385,7 +469,7 @@ class InviteTransactionTest {
         jdbc.update("update tb_rmte_sign_dmnd_t set expry_dt = date_sub(utc_timestamp(3), interval 1 second)");
     }
 
-    /** 거두기와 만료 작업이 아직 없어 초대 행만 끝난 상태로 바꾼다 */
+    /** 만료 작업이 아직 없어 초대 행만 끝난 상태로 바꾼다 */
     private void end(String status) {
         jdbc.update("update tb_rmte_sign_dmnd_t set stts_cd = ?, end_dt = utc_timestamp(3)", status);
     }

@@ -33,8 +33,7 @@ public class ConnectService {
     /**
      * API-CTR-04.
      * TODO(3.3.2.2): 초대(INVITE)를 받는다. 아이디가 로그에 남지 않게 고친 common으로 올린 뒤에 더한다. 저장은 sendInvite에 있다.
-     * 거두기나 만료 작업(3.3.8)보다 먼저 열지 않는다. 답이 없는 초대를 끝낼 방법이 없어진다
-     * gateway가 X-Client-Ip를 덮어쓰기 전에도 열지 않는다. 앱이 꾸민 IP가 답한 기록에 남는다
+     * gateway가 X-Client-Ip를 덮어쓰기 전에는 열지 않는다. 앱이 꾸민 IP가 답한 기록에 남는다
      */
     public JoinResponse join(Long userId, JoinRequest request) {
         if (request.method() != ConnectMethod.QR) {

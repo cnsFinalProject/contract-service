@@ -271,7 +271,7 @@ public class ConnectTransaction {
 
     /**
      * API-CTR-10. 연결 단계면 두 사람 모두 끊을 수 있고, 3분이 지나도 받는다. 막으면 그 계약을 끝낼 방법이 없다.
-     * TODO(3.3.2.2): 초대 거두기(INVITE_WITHDRAWN)
+     * 초대는 보낸 사람만 당사자라 보낸 사람만 거둘 수 있고, 받은 사람이 열어 본 뒤에도 수락하기 전이면 된다.
      *
      * @param version 앱이 마지막으로 읽은 값. 그사이 상대가 찍었으면 다르고, 확인하지 않은 상대와의 연결을 끊지 않는다
      */
@@ -284,24 +284,39 @@ public class ConnectTransaction {
         }
         ContractStatus from = contract.getStatus();
         PeerLink link = peerLinkRepository.findById(contract.getLinkId()).orElseThrow();
-        if (!from.isConnecting() || link.getMethod() != ConnectMethod.QR) {
+        if (!from.isConnecting()) {
             throw new BusinessException(CommonErrorCode.INVALID_STATE, Map.of("status", from));
         }
         if (contract.getVersion() != version) {
             throw new BusinessException(ContractErrorCode.VERSION_CONFLICT);
         }
+        boolean invited = link.getMethod() == ConnectMethod.INVITE;
+        EndReason endReason = invited ? EndReason.INVITE_WITHDRAWN : EndReason.CONNECT_CANCELLED;
         String actor = Auditor.current();
-        requireOneRow(contractRepository.cancel(
-                contractId, from, version, EndReason.CONNECT_CANCELLED, now(), actor), contractId);
-        qrIssueRepository.expireIssued(link.getId(), actor);
+        Instant now = now();
+        requireOneRow(contractRepository.cancel(contractId, from, version, endReason, now, actor), contractId);
         requireOneRow(peerLinkRepository.close(link.getId(), PeerLinkStatus.CANCELLED, actor), contractId);
         historyRepository.save(ContractStatusHistory.byUser(contractId, from, ContractStatus.CANCELLED, userId));
-        Long peerId = peerOf(contract, userId);
-        if (peerId != null) {
-            publishSignal(SignalType.CONNECT_CANCELLED, contractId, peerId);
+        if (invited) {
+            withdrawInvite(contractId, link.getId(), now, actor);
+        } else {
+            qrIssueRepository.expireIssued(link.getId(), actor);
+            Long peerId = peerOf(contract, userId);
+            if (peerId != null) {
+                publishSignal(SignalType.CONNECT_CANCELLED, contractId, peerId);
+            }
         }
         log.info("계약 상태 변경 contractId={} from={} to={}", contractId, from, ContractStatus.CANCELLED);
-        return new CancelConnectResponse(ContractStatus.CANCELLED, EndReason.CONNECT_CANCELLED);
+        return new CancelConnectResponse(ContractStatus.CANCELLED, endReason);
+    }
+
+    /** 초대 행을 거둔 것으로 끝내고 받은 사람의 화면을 바꾼다. 받은 사람은 계약에 없어 초대에서 읽는다 */
+    private void withdrawInvite(Long contractId, Long linkId, Instant now, String actor) {
+        Invite invite = inviteRepository.findFirstByLinkIdOrderByIdDesc(linkId).orElseThrow();
+        requireOneRow(inviteRepository.close(invite.getId(), InviteStatus.WITHDRAWN, now, actor), contractId);
+        Contract cancelled = contractRepository.findById(contractId).orElseThrow();
+        eventPublisher.publish("signal", contractId.toString(),
+                SignalEvent.withdrawn(cancelled, invite.getReceiverId()));
     }
 
     /**

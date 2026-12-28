@@ -220,6 +220,23 @@ class ConnectApiTest {
         assertThat(output).doesNotContain("fake2", "가짜", "가**", "device-2", "203.0.113.7");
     }
 
+    @Test
+    void 초대를_거두면_받은_사람은_거둔_초대로_안내받는다() throws Exception {
+        int contractId = connectTransaction.sendInvite(LENDER, PartyRole.LENDER, BORROWER, "가**").contractId().intValue();
+        invite(BORROWER, contractId).andExpect(status().isOk());
+
+        call(LENDER, "/contracts/" + contractId + "/cancel", "{\"version\":0}").andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2)).andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.endReason").value("INVITE_WITHDRAWN"));
+
+        invite(BORROWER, contractId).andExpect(status().isGone())
+                .andExpect(jsonPath("$.code").value("INVITE_WITHDRAWN"));
+        answer(contractId, "accept").andExpect(status().isGone())
+                .andExpect(jsonPath("$.code").value("INVITE_WITHDRAWN"));
+        detail(LENDER, contractId).andExpect(jsonPath("$.endReason").value("INVITE_WITHDRAWN"))
+                .andExpect(jsonPath("$.endedByRole").value("LENDER"));
+    }
+
     private ResultActions answer(int contractId, String answer) throws Exception {
         return mockMvc.perform(post("/api/v1/contracts/" + contractId + "/invite/" + answer)
                 .header(GatewayHeaders.USER_ID, BORROWER).header(GatewayHeaders.USER_ROLE, "USER")
