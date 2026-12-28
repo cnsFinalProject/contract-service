@@ -9,14 +9,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.br.common.client.InternalApiException;
+import com.br.common.client.RemoteErrorCode;
 import com.br.common.web.GatewayHeaders;
 import com.br.contract.TestcontainersConfiguration;
 import com.br.contract.client.UserClient;
+import com.br.contract.dto.UserLookupResponse;
 import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.entity.PartyRole;
 import com.br.contract.service.ConnectTransaction;
 import com.jayway.jsonpath.JsonPath;
 import java.time.LocalDate;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +33,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -235,6 +240,31 @@ class ConnectApiTest {
                 .andExpect(jsonPath("$.code").value("INVITE_WITHDRAWN"));
         detail(LENDER, contractId).andExpect(jsonPath("$.endReason").value("INVITE_WITHDRAWN"))
                 .andExpect(jsonPath("$.endedByRole").value("LENDER"));
+    }
+
+    @Test
+    void 아이디로_초대할_상대를_찾고_찾을_수_없으면_404다(CapturedOutput output) throws Exception {
+        given(userClient.findByLoginId("fake2")).willReturn(new UserLookupResponse(BORROWER, "가*", "5678", "ACTIVE"));
+        given(userClient.findByLoginId("fake1")).willReturn(new UserLookupResponse(LENDER, "나*", "1234", "ACTIVE"));
+        given(userClient.findByLoginId("nobody")).willThrow(new InternalApiException(
+                new RemoteErrorCode("NOT_FOUND", HttpStatus.NOT_FOUND, "찾을 수 없어요."), Map.of()));
+
+        // 회원 번호는 주지 않는다
+        invitee("?loginId=fake2").andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$.nameMasked").value("가*")).andExpect(jsonPath("$.phoneLast4").value("5678"));
+        invitee("?loginId=nobody").andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("INVITEE_NOT_FOUND"));
+        invitee("?loginId=fake1").andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("SELF_INVITE"));
+        for (String wrong : new String[] {"", "?loginId=", "?loginId=@fake2"}) {
+            invitee(wrong).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        }
+        assertThat(output).doesNotContain("fake2", "nobody", "5678");
+    }
+
+    private ResultActions invitee(String query) throws Exception {
+        return mockMvc.perform(get("/api/v1/join/invitee" + query)
+                .header(GatewayHeaders.USER_ID, LENDER).header(GatewayHeaders.USER_ROLE, "USER"));
     }
 
     private ResultActions answer(int contractId, String answer) throws Exception {

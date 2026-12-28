@@ -1,5 +1,6 @@
 package com.br.contract.service;
 
+import com.br.common.client.InternalApiException;
 import com.br.common.error.BusinessException;
 import com.br.common.error.CommonErrorCode;
 import com.br.contract.client.UserClient;
@@ -8,6 +9,7 @@ import com.br.contract.dto.CancelConnectResponse;
 import com.br.contract.dto.ConnectedResponse;
 import com.br.contract.dto.DeclineInviteResponse;
 import com.br.contract.dto.InviteResponse;
+import com.br.contract.dto.InviteeResponse;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
 import com.br.contract.dto.PeerConfirmResponse;
@@ -15,10 +17,12 @@ import com.br.contract.dto.PeerResponse;
 import com.br.contract.dto.QrTokenResponse;
 import com.br.contract.dto.RejectConnectResponse;
 import com.br.contract.dto.ScanResponse;
+import com.br.contract.dto.UserLookupResponse;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.PartyRole;
 import java.time.Instant;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -27,12 +31,15 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class ConnectService {
 
+    /** user의 아이디 규칙과 같다. 아이디가 user 주소의 경로에 들어가므로 다른 글자는 부르기 전에 막는다 */
+    private static final Pattern LOGIN_ID = Pattern.compile("[a-z0-9]{4,20}");
+
     private final ConnectTransaction connectTransaction;
     private final UserClient userClient;
 
     /**
      * API-CTR-04.
-     * TODO(3.3.2.2): 초대(INVITE)를 받는다. 아이디가 로그에 남지 않게 고친 common으로 올린 뒤에 더한다. 저장은 sendInvite에 있다.
+     * TODO(3.3.2.2): 초대(INVITE)를 받는다. 상대는 lookUpInvitee로 찾고 저장은 sendInvite가 한다.
      * gateway가 X-Client-Ip를 덮어쓰기 전에는 열지 않는다. 앱이 꾸민 IP가 답한 기록에 남는다
      */
     public JoinResponse join(Long userId, JoinRequest request) {
@@ -43,6 +50,39 @@ public class ConnectService {
             throw new BusinessException(ContractErrorCode.ROLE_NOT_ALLOWED);
         }
         return connectTransaction.openByQr(userId);
+    }
+
+    /** API-CTR-11 */
+    public InviteeResponse findInvitee(Long userId, String loginId) {
+        UserLookupResponse invitee = lookUpInvitee(userId, loginId);
+        return new InviteeResponse(invitee.nameMasked(), invitee.phoneLast4());
+    }
+
+    /**
+     * 아이디로 초대할 수 있는 회원을 찾는다.
+     * 없는 아이디와 가입 중이거나 정지, 탈퇴한 회원을 구분하지 않는다. 구분하면 남의 가입 상태가 드러난다.
+     */
+    private UserLookupResponse lookUpInvitee(Long userId, String loginId) {
+        String id = loginId.strip();
+        if (!LOGIN_ID.matcher(id).matches()) {
+            throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+        }
+        UserLookupResponse found;
+        try {
+            found = userClient.findByLoginId(id);
+        } catch (InternalApiException e) {
+            if (e.is("NOT_FOUND")) {
+                throw new BusinessException(ContractErrorCode.INVITEE_NOT_FOUND);
+            }
+            throw e;
+        }
+        if (userId.equals(found.userId())) {
+            throw new BusinessException(ContractErrorCode.SELF_INVITE);
+        }
+        if (!found.invitable()) {
+            throw new BusinessException(ContractErrorCode.INVITEE_NOT_FOUND);
+        }
+        return found;
     }
 
     /** API-CTR-05 */

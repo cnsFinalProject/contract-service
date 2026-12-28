@@ -8,6 +8,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import com.br.common.client.InternalApiException;
+import com.br.common.client.RemoteErrorCode;
 import com.br.common.error.BusinessException;
 import com.br.common.error.CommonErrorCode;
 import com.br.common.error.ErrorCode;
@@ -15,10 +17,12 @@ import com.br.contract.client.UserClient;
 import com.br.contract.dto.CancelConnectRequest;
 import com.br.contract.dto.CancelConnectResponse;
 import com.br.contract.dto.InviteResponse;
+import com.br.contract.dto.InviteeResponse;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
 import com.br.contract.dto.PeerResponse;
 import com.br.contract.dto.ScanResponse;
+import com.br.contract.dto.UserLookupResponse;
 import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
@@ -28,6 +32,7 @@ import com.br.contract.entity.PartyRole;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,6 +43,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
@@ -74,6 +80,56 @@ class ConnectServiceTest {
     @EnumSource(PartyRole.class)
     void 초대는_아직_받지_않는다(PartyRole role) {
         assertRejected(new JoinRequest(ConnectMethod.INVITE, role), CommonErrorCode.VALIDATION_FAILED);
+    }
+
+    @Test
+    void 아이디로_찾은_상대의_이름_일부와_번호_뒷자리를_준다() {
+        given(userClient.findByLoginId("fake02")).willReturn(new UserLookupResponse(2L, "가*", "5678", "ACTIVE"));
+
+        // 앞뒤 공백은 떼고 찾는다
+        assertThat(service.findInvitee(USER, " fake02 ")).isEqualTo(new InviteeResponse("가*", "5678"));
+    }
+
+    @Test
+    void 없는_아이디는_INVITEE_NOT_FOUND고_user의_다른_오류는_그대로_나간다() {
+        given(userClient.findByLoginId("nobody")).willThrow(userError("NOT_FOUND", HttpStatus.NOT_FOUND));
+        given(userClient.findByLoginId("fake02")).willThrow(userError("FORBIDDEN", HttpStatus.FORBIDDEN));
+
+        assertInviteeRejected("nobody", ContractErrorCode.INVITEE_NOT_FOUND);
+        assertThatThrownBy(() -> service.findInvitee(USER, "fake02")).isInstanceOfSatisfying(
+                InternalApiException.class, e -> assertThat(e.is("FORBIDDEN")).isTrue());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"PENDING", "SUSPENDED", "WITHDRAWN"})
+    void 가입을_마치지_않았거나_정지_탈퇴한_회원도_INVITEE_NOT_FOUND다(String memberStatus) {
+        given(userClient.findByLoginId("fake02")).willReturn(new UserLookupResponse(2L, null, null, memberStatus));
+
+        assertInviteeRejected("fake02", ContractErrorCode.INVITEE_NOT_FOUND);
+    }
+
+    @Test
+    void 내_아이디는_SELF_INVITE다() {
+        given(userClient.findByLoginId("fake01")).willReturn(new UserLookupResponse(USER, "가*", "1234", "ACTIVE"));
+
+        assertInviteeRejected("fake01", ContractErrorCode.SELF_INVITE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  ", "@fake02", "abc", "Fake02", "../7/summary", "fake02/summary",
+            "a12345678901234567890"})
+    void 아이디_모양이_아니면_user를_부르지_않고_400이다(String loginId) {
+        assertInviteeRejected(loginId, CommonErrorCode.VALIDATION_FAILED);
+        verifyNoInteractions(userClient);
+    }
+
+    private void assertInviteeRejected(String loginId, ErrorCode code) {
+        assertThatThrownBy(() -> service.findInvitee(USER, loginId)).isInstanceOfSatisfying(BusinessException.class,
+                e -> assertThat(e.getErrorCode()).isEqualTo(code));
+    }
+
+    private static InternalApiException userError(String code, HttpStatus status) {
+        return new InternalApiException(new RemoteErrorCode(code, status, "user가 준 문장"), Map.of());
     }
 
     @Test

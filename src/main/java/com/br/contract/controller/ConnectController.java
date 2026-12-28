@@ -8,6 +8,7 @@ import com.br.contract.dto.CancelConnectResponse;
 import com.br.contract.dto.ConnectedResponse;
 import com.br.contract.dto.DeclineInviteResponse;
 import com.br.contract.dto.InviteResponse;
+import com.br.contract.dto.InviteeResponse;
 import com.br.contract.dto.JoinRequest;
 import com.br.contract.dto.JoinResponse;
 import com.br.contract.dto.PeerConfirmResponse;
@@ -27,10 +28,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** TODO(3.3.2.2): 초대 대상 조회(API-CTR-11)는 common 로그 수정 뒤에 더한다 */
 @RestController
 @RequestMapping("/api/v1")
 @RequiredArgsConstructor
@@ -79,6 +80,12 @@ public class ConnectController {
     @PostMapping("/contracts/{contractId}/reject")
     public RejectConnectResponse reject(@CurrentUser AuthUser user, @PathVariable Long contractId) {
         return connectService.reject(contractId, user.userId(), user.deviceId());
+    }
+
+    @Operation(summary = "API-CTR-11 / F-CTR-07 초대 대상 조회")
+    @GetMapping("/join/invitee")
+    public InviteeResponse findInvitee(@CurrentUser AuthUser user, @RequestParam String loginId) {
+        return connectService.findInvitee(user.userId(), loginId);
     }
 
     @Operation(summary = "API-CTR-12 / F-CTR-08 초대 조회")
