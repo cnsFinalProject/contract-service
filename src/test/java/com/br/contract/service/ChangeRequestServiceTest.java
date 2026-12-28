@@ -73,6 +73,17 @@ class ChangeRequestServiceTest {
     }
 
     @Test
+    void 이미_나눈_회차는_번호까지_그대로_있어야_한다() {
+        // 2-1은 끝났고 2-2와 2-3이 남은 계약
+        when(trade.getRemainingInstallments(CONTRACT)).thenReturn(remaining(300_000, null, "2-2", "2-3"));
+
+        assertThat(validate(ChangeType.POSTPONE, item("2-2", 1, 100_000), item("2-3", 2, 200_000)).valid()).isTrue();
+        // 2-3이 빠지고 끝난 2-1이 들어옴
+        assertInvalidSchedule(ChangeType.POSTPONE, item("2-1", 1, 100_000), item("2-2", 2, 200_000));
+        assertInvalidSchedule(ChangeType.SPLIT, item("2-1", 1, 100_000), item("2-2", 2, 200_000));
+    }
+
+    @Test
     void 갚는_중이_아니면_trade를_부르지_않고_막는다() {
         when(contracts.findById(CONTRACT)).thenReturn(Optional.of(contract(CONTRACT, ContractStatus.COMPLETED)));
 

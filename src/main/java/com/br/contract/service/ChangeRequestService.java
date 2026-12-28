@@ -128,7 +128,7 @@ public class ChangeRequestService {
             errors.add(error("REPAYMENT_IN_PROGRESS", "결과를 확인하고 있는 갚기가 있어요."));
         }
         if (!coversRemaining(request.type(), schedule, current.items())) {
-            errors.add(scheduleInvalid("안 끝난 회차를 전부 담고, 날짜만 미룰 때는 회차 수가 그대로여야 해요."));
+            errors.add(scheduleInvalid("안 끝난 회차를 전부 담고, 날짜만 미룰 때는 회차가 그대로여야 해요."));
         }
         if (schedule.stream().anyMatch(item -> item.amount() <= 0 || item.amount() > dailyTransferLimit)) {
             errors.add(scheduleInvalid("회차 금액은 1원 이상 %,d원 이하여야 해요.".formatted(dailyTransferLimit)));
@@ -145,22 +145,24 @@ public class ChangeRequestService {
         return errors;
     }
 
-    /** 회차를 빼거나 새로 만들지 않았는지. 나눈 회차(2-1, 2-2)는 앞 번호로 묶어 본다. */
+    /** 남은 회차를 그대로 담았는지. 나누기에서 빠져도 되는 번호는 이번에 처음 나눈 회차(2 → 2-1, 2-2)뿐이다. */
     private boolean coversRemaining(ChangeType type, List<ScheduleItem> schedule,
             List<RemainingInstallmentsResponse.Item> remaining) {
-        Set<String> labels = schedule.stream().map(ScheduleItem::label).collect(Collectors.toSet());
-        Map<String, Long> before = remaining.stream().map(RemainingInstallmentsResponse.Item::label)
-                .collect(Collectors.groupingBy(this::baseNo, Collectors.counting()));
-        Map<String, Long> after = schedule.stream().map(ScheduleItem::label)
-                .collect(Collectors.groupingBy(this::baseNo, Collectors.counting()));
-        return labels.size() == schedule.size()
-                && after.keySet().equals(before.keySet())
-                && (type == ChangeType.POSTPONE ? after.equals(before)
-                        : before.entrySet().stream().allMatch(e -> after.get(e.getKey()) >= e.getValue()));
+        Set<String> before = remaining.stream().map(RemainingInstallmentsResponse.Item::label)
+                .collect(Collectors.toSet());
+        Set<String> after = schedule.stream().map(ScheduleItem::label).collect(Collectors.toSet());
+        if (after.size() != schedule.size()) {
+            return false;
+        }
+        if (type == ChangeType.POSTPONE) {
+            return after.equals(before);
+        }
+        return baseNos(after).equals(baseNos(before))
+                && before.stream().allMatch(label -> after.contains(label) || !label.contains("-"));
     }
 
-    private String baseNo(String label) {
-        return label.split("-", 2)[0];
+    private Set<String> baseNos(Set<String> labels) {
+        return labels.stream().map(label -> label.split("-", 2)[0]).collect(Collectors.toSet());
     }
 
     private boolean datesIncreaseFromToday(List<ScheduleItem> schedule) {
