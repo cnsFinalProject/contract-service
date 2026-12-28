@@ -1,0 +1,81 @@
+package com.br.contract.controller;
+
+import com.br.common.auth.AuthUser;
+import com.br.common.auth.CurrentUser;
+import com.br.contract.dto.AnswerRequest;
+import com.br.contract.dto.CancelConnectRequest;
+import com.br.contract.dto.CancelConnectResponse;
+import com.br.contract.dto.ConnectedResponse;
+import com.br.contract.dto.JoinRequest;
+import com.br.contract.dto.JoinResponse;
+import com.br.contract.dto.PeerConfirmResponse;
+import com.br.contract.dto.QrTokenResponse;
+import com.br.contract.dto.RejectConnectResponse;
+import com.br.contract.dto.ScanResponse;
+import com.br.contract.service.ConnectService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/api/v1")
+@RequiredArgsConstructor
+@Tag(name = "connect", description = "상대 연결")
+public class ConnectController {
+
+    private final ConnectService connectService;
+
+    @Operation(summary = "API-CTR-04 / F-CTR-03, F-CTR-04, F-CTR-05 계약 생성")
+    @PostMapping("/join")
+    @ResponseStatus(HttpStatus.CREATED)
+    public JoinResponse join(@CurrentUser AuthUser user, @Valid @RequestBody JoinRequest request) {
+        return connectService.join(user.userId(), request);
+    }
+
+    @Operation(summary = "API-CTR-05 / F-CTR-05 QR 갱신")
+    @PostMapping("/contracts/{contractId}/qr")
+    public QrTokenResponse refreshQr(@CurrentUser AuthUser user, @PathVariable Long contractId) {
+        return connectService.refreshQr(contractId, user.userId());
+    }
+
+    @Operation(summary = "API-CTR-06 / F-CTR-05, F-CTR-06 QR 스캔")
+    @PostMapping("/join/{token}")
+    public ScanResponse scan(@CurrentUser AuthUser user, @PathVariable String token) {
+        return connectService.scan(token, user.userId());
+    }
+
+    @Operation(summary = "API-CTR-07 / F-CTR-06 상대 확인")
+    @PostMapping("/contracts/{contractId}/confirm")
+    public PeerConfirmResponse confirm(
+            @CurrentUser AuthUser user, @PathVariable Long contractId, @Valid @RequestBody AnswerRequest request) {
+        return connectService.confirm(contractId, user.userId(), user.deviceId());
+    }
+
+    @Operation(summary = "API-CTR-08 / F-CTR-06 연결 승인")
+    @PostMapping("/contracts/{contractId}/approve")
+    public ConnectedResponse approve(
+            @CurrentUser AuthUser user, @PathVariable Long contractId, @Valid @RequestBody AnswerRequest request) {
+        return connectService.approve(contractId, user.userId(), user.deviceId());
+    }
+
+    @Operation(summary = "API-CTR-09 / F-CTR-06, F-CTR-09 연결 거절")
+    @PostMapping("/contracts/{contractId}/reject")
+    public RejectConnectResponse reject(@CurrentUser AuthUser user, @PathVariable Long contractId) {
+        return connectService.reject(contractId, user.userId(), user.deviceId());
+    }
+
+    @Operation(summary = "API-CTR-10 / F-CTR-06, F-CTR-07 연결 취소")
+    @PostMapping("/contracts/{contractId}/cancel")
+    public CancelConnectResponse cancel(@CurrentUser AuthUser user, @PathVariable Long contractId,
+                                        @Valid @RequestBody CancelConnectRequest request) {
+        return connectService.cancel(contractId, user.userId(), request);
+    }
+}

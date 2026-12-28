@@ -71,9 +71,21 @@ public class Contract extends BaseTimeEntity {
     @Column(name = "rtrcn_dt")
     private Instant cancelledAt;
 
-    /** API ContractDetail.version. @Version으로 쓸지는 연결 취소(3.3.2, API-CTR-10)에서 정한다 */
+    /** API ContractDetail.version. 상태를 바꾸는 UPDATE 문이 1씩 올린다. @Version은 쓰지 않는다 */
     @Column(name = "ver")
     private int version;
+
+    /**
+     * QR을 띄울 때 만드는 계약. 빌리는 사람은 QR을 찍을 때, 금액과 문서번호는 합의할 때 정해진다.
+     */
+    public static Contract openByQr(Long linkId, Long lenderId) {
+        Contract contract = new Contract();
+        contract.linkId = linkId;
+        contract.lenderId = lenderId;
+        contract.status = ContractStatus.WAITING_PEER;
+        contract.installmentCount = 1;
+        return contract;
+    }
 
     /** 이 사람이 맡은 역할. 당사자가 아니면 null */
     public PartyRole roleOf(Long userId) {

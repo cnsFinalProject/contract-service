@@ -2,11 +2,16 @@ package com.br.contract.repository;
 
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
+import com.br.contract.entity.EndReason;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.domain.Limit;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 public interface ContractRepository extends JpaRepository<Contract, Long> {
@@ -79,4 +84,54 @@ public interface ContractRepository extends JpaRepository<Contract, Long> {
               and (:to is null or coalesce(c.completedAt, c.cancelledAt, h.createdAt) < :to)
             """)
     long countClosed(Long userId, Collection<ContractStatus> statuses, Instant from, Instant to);
+
+    /** 연결 하나에 계약이 하나다 */
+    Optional<Contract> findByLinkId(Long linkId);
+
+    // 상태 변경. 지금 상태가 예상과 같을 때만 1행이 바뀌고, 0행이면 다른 요청이 먼저 바꾼 것이다(P4).
+    // 상태를 바꾸는 트랜잭션은 이 UPDATE를 가장 먼저 쓴다. 이력처럼 계약을 참조하는 행을 먼저 쓰면 동시 요청끼리 교착이 난다.
+    // UPDATE 쿼리는 수정자를 채워 주지 않으므로 actor에 Auditor.current()를 넘긴다. 수정일시는 DB가 채운다.
+
+    /** QR 스캔. 상대를 기다리는 계약에 빌리는 사람을 넣는다 */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Contract c
+            set c.status = PEER_JOINED, c.borrowerId = :borrowerId,
+                c.version = c.version + 1, c.updatedBy = :actor
+            where c.id = :contractId and c.status = WAITING_PEER
+            """)
+    int join(Long contractId, Long borrowerId, String actor);
+
+    /** 상태 말고 함께 바꿀 컬럼이 없는 전이(상대 확인, 연결 승인) */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Contract c
+            set c.status = :to, c.version = c.version + 1, c.updatedBy = :actor
+            where c.id = :contractId and c.status = :from
+            """)
+    int changeStatus(Long contractId, ContractStatus from, ContractStatus to, String actor);
+
+    /**
+     * 연결 거절과 취소.
+     *
+     * @param from    먼저 읽은 상태 하나. 이력의 이전 상태와 같은 값이어야 해서 여러 상태를 받지 않는다
+     * @param version 취소는 앱이 보낸 값, 거절은 먼저 읽은 값
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Contract c
+            set c.status = CANCELLED, c.endReason = :endReason, c.cancelledAt = :cancelledAt,
+                c.version = c.version + 1, c.updatedBy = :actor
+            where c.id = :contractId and c.status = :from and c.version = :version
+            """)
+    int cancel(Long contractId, ContractStatus from, int version, EndReason endReason, Instant cancelledAt,
+               String actor);
+
+    /**
+     * 계약 행을 잠그고 지금 값을 읽는다. 상태 변경이 0행일 때 쓴다. 잠금 없이 읽으면 이 트랜잭션이 처음 읽은 옛 값이 나온다(REPEATABLE READ).
+     * 같은 트랜잭션에서 먼저 읽은 계약이 1차 캐시에 남아 있으면 안 된다. 위의 UPDATE 바로 뒤나 트랜잭션의 첫 조회로만 부른다.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Contract c where c.id = :contractId")
+    Optional<Contract> findByIdForUpdate(Long contractId);
 }

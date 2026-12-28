@@ -1,0 +1,20 @@
+package com.br.contract.event;
+
+/** 신호의 종류(EVT-01 type). 이름은 API 명세 RT-01~16과 같다 */
+public enum SignalType {
+
+    /** RT-02 상대가 QR을 찍음 */
+    CONNECT_JOINED,
+
+    /** RT-03 찍은 사람이 「맞아요」를 누름 */
+    CONNECT_PEER_CONFIRMED,
+
+    /** RT-04 두 사람의 확인이 끝나 협상이 시작됨 */
+    CONNECT_CONFIRMED,
+
+    /** RT-05 상대가 「아니에요」를 누름 */
+    CONNECT_REJECTED,
+
+    /** RT-05 상대가 연결을 끊음 */
+    CONNECT_CANCELLED
+}
