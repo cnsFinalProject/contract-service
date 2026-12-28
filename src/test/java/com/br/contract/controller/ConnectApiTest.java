@@ -175,9 +175,20 @@ class ConnectApiTest {
 
     @Test
     void 초대는_받은_사람만_열고_보낸_사람은_상대의_이름_일부만_본다(CapturedOutput output) throws Exception {
-        // 초대 보내기(API-CTR-04 INVITE)는 아직 열지 않아 저장만 부른다
-        int contractId = connectTransaction.sendInvite(LENDER, PartyRole.LENDER, BORROWER, "가**")
-                .contractId().intValue();
+        given(userClient.findByLoginId("fake2")).willAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return new UserLookupResponse(BORROWER, "가**", "5678", "ACTIVE");
+        });
+        String sent = call(LENDER, "/join", "{\"method\":\"INVITE\",\"myRole\":\"LENDER\",\"inviteeLoginId\":\"fake2\"}")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.length()").value(5))
+                .andExpect(jsonPath("$.status").value("WAITING_PEER"))
+                .andExpect(jsonPath("$.token").isEmpty()).andExpect(jsonPath("$.tokenExpiresAt").isEmpty())
+                .andExpect(jsonPath("$.expiresAt").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        int contractId = JsonPath.read(sent, "$.contractId");
+        // 받은 사람의 알림에 보낸 사람의 가린 이름이 실린다.
+        assertThat(jdbc.queryForObject("select telgm_cn from tb_otbx_evt_t", String.class))
+                .contains("\"CONNECT_INVITED\"", "\"targetUserIds\":[" + BORROWER + "]", "\"actorNameMasked\":\"가**\"");
 
         detail(LENDER, contractId)
                 .andExpect(jsonPath("$.method").value("INVITE")).andExpect(jsonPath("$.myAction").value("WAIT_PEER"))
@@ -260,6 +271,20 @@ class ConnectApiTest {
                     .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         }
         assertThat(output).doesNotContain("fake2", "nobody", "5678");
+    }
+
+    @Test
+    void 초대할_수_없는_상대면_계약을_만들지_않는다(CapturedOutput output) throws Exception {
+        given(userClient.findByLoginId("nobody")).willThrow(new InternalApiException(
+                new RemoteErrorCode("NOT_FOUND", HttpStatus.NOT_FOUND, "찾을 수 없어요."), Map.of()));
+
+        call(LENDER, "/join", "{\"method\":\"INVITE\",\"myRole\":\"LENDER\",\"inviteeLoginId\":\"nobody\"}")
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("INVITEE_NOT_FOUND"));
+        call(LENDER, "/join", "{\"method\":\"INVITE\",\"myRole\":\"LENDER\"}")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        assertThat(jdbc.queryForObject("select count(*) from tb_ctrt_m", Long.class)).isZero();
+        assertThat(output).doesNotContain("nobody");
     }
 
     private ResultActions invitee(String query) throws Exception {

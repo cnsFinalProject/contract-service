@@ -43,7 +43,7 @@ public class ConnectController {
 
     private final ConnectService connectService;
 
-    @Operation(summary = "API-CTR-04 / F-CTR-03, F-CTR-04, F-CTR-05 계약 생성")
+    @Operation(summary = "API-CTR-04 / F-CTR-03, F-CTR-04, F-CTR-05, F-CTR-07 계약 생성")
     @PostMapping("/join")
     @ResponseStatus(HttpStatus.CREATED)
     public JoinResponse join(@CurrentUser AuthUser user, @Valid @RequestBody JoinRequest request) {

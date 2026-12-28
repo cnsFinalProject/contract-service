@@ -21,6 +21,7 @@ import com.br.contract.dto.UserLookupResponse;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.PartyRole;
+import com.br.contract.util.NameMask;
 import java.time.Instant;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
@@ -38,13 +39,15 @@ public class ConnectService {
     private final UserClient userClient;
 
     /**
-     * API-CTR-04.
-     * TODO(3.3.2.2): 초대(INVITE)를 받는다. 상대는 lookUpInvitee로 찾고 저장은 sendInvite가 한다.
-     * gateway가 X-Client-Ip를 덮어쓰기 전에는 열지 않는다. 앱이 꾸민 IP가 답한 기록에 남는다
+     * API-CTR-04. 초대면 상대와 내 이름을 user에서 받은 뒤에 저장한다. user가 답하지 않으면 남는 것이 없다.
+     * gateway가 X-Client-Ip를 덮어쓰는 버전보다 먼저 배포하지 않는다. 앱이 꾸민 IP가 답한 기록에 남는다.
      */
     public JoinResponse join(Long userId, JoinRequest request) {
-        if (request.method() != ConnectMethod.QR) {
-            throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
+        if (request.method() == ConnectMethod.INVITE) {
+            UserLookupResponse invitee = lookUpInvitee(userId, request.inviteeLoginId());
+            // 받은 사람의 알림 문구에 쓴다
+            String senderNameMasked = NameMask.mask(userClient.getSummary(userId).name());
+            return connectTransaction.sendInvite(userId, request.myRole(), invitee.userId(), senderNameMasked);
         }
         if (request.myRole() != PartyRole.LENDER) {
             throw new BusinessException(ContractErrorCode.ROLE_NOT_ALLOWED);
@@ -59,11 +62,11 @@ public class ConnectService {
     }
 
     /**
-     * 아이디로 초대할 수 있는 회원을 찾는다.
+     * 아이디로 초대할 수 있는 회원을 찾는다. 조회와 보내기가 같은 검사를 한다.
      * 없는 아이디와 가입 중이거나 정지, 탈퇴한 회원을 구분하지 않는다. 구분하면 남의 가입 상태가 드러난다.
      */
     private UserLookupResponse lookUpInvitee(Long userId, String loginId) {
-        String id = loginId.strip();
+        String id = loginId == null ? "" : loginId.strip();
         if (!LOGIN_ID.matcher(id).matches()) {
             throw new BusinessException(CommonErrorCode.VALIDATION_FAILED);
         }

@@ -68,18 +68,42 @@ class ConnectServiceTest {
                 Instant.parse("2026-12-27T01:00:30Z"), Instant.parse("2026-12-27T01:03:00Z"));
         given(connectTransaction.openByQr(USER)).willReturn(opened);
 
-        assertThat(service.join(USER, new JoinRequest(ConnectMethod.QR, PartyRole.LENDER))).isEqualTo(opened);
+        assertThat(service.join(USER, new JoinRequest(ConnectMethod.QR, PartyRole.LENDER, null))).isEqualTo(opened);
     }
 
     @Test
     void 빌리는_사람은_QR을_띄울_수_없다() {
-        assertRejected(new JoinRequest(ConnectMethod.QR, PartyRole.BORROWER), ContractErrorCode.ROLE_NOT_ALLOWED);
+        assertRejected(new JoinRequest(ConnectMethod.QR, PartyRole.BORROWER, null), ContractErrorCode.ROLE_NOT_ALLOWED);
     }
 
     @ParameterizedTest
     @EnumSource(PartyRole.class)
-    void 초대는_아직_받지_않는다(PartyRole role) {
-        assertRejected(new JoinRequest(ConnectMethod.INVITE, role), CommonErrorCode.VALIDATION_FAILED);
+    void 초대는_상대와_내_이름을_user에서_받은_뒤에_저장한다(PartyRole role) {
+        JoinResponse sent = new JoinResponse(10L, ContractStatus.WAITING_PEER, null, null,
+                Instant.parse("2026-12-27T01:03:00Z"));
+        given(userClient.findByLoginId("fake02")).willReturn(new UserLookupResponse(2L, "가*", "5678", "ACTIVE"));
+        given(userClient.getSummary(USER))
+                .willReturn(new UserSummaryResponse("가나다", LocalDate.of(1999, 3, 5), "010-****-1234", "fake01"));
+        given(connectTransaction.sendInvite(USER, role, 2L, "가*다")).willReturn(sent);
+
+        assertThat(service.join(USER, new JoinRequest(ConnectMethod.INVITE, role, "fake02"))).isEqualTo(sent);
+    }
+
+    @Test
+    void 초대할_수_없는_상대거나_내_이름을_받지_못하면_저장하지_않는다() {
+        given(userClient.findByLoginId("fake01")).willReturn(new UserLookupResponse(USER, "가*", "1234", "ACTIVE"));
+        given(userClient.findByLoginId("fake02")).willReturn(new UserLookupResponse(2L, "가*", "5678", "ACTIVE"));
+        given(userClient.findByLoginId("fake03")).willReturn(new UserLookupResponse(3L, null, null, "PENDING"));
+        given(userClient.getSummary(USER)).willThrow(new BusinessException(CommonErrorCode.UPSTREAM_UNAVAILABLE));
+
+        assertRejected(invite(null), CommonErrorCode.VALIDATION_FAILED);
+        assertRejected(invite("fake01"), ContractErrorCode.SELF_INVITE);
+        assertRejected(invite("fake03"), ContractErrorCode.INVITEE_NOT_FOUND);
+        assertRejected(invite("fake02"), CommonErrorCode.UPSTREAM_UNAVAILABLE);
+    }
+
+    private static JoinRequest invite(String loginId) {
+        return new JoinRequest(ConnectMethod.INVITE, PartyRole.LENDER, loginId);
     }
 
     @Test
