@@ -25,6 +25,8 @@ import com.br.contract.entity.PeerLink;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
 import com.br.contract.repository.InviteRepository;
+import com.br.contract.repository.OfferInstallmentRepository;
+import com.br.contract.repository.OfferRepository;
 import com.br.contract.repository.PeerLinkRepository;
 import java.time.Duration;
 import java.time.Instant;
@@ -37,7 +39,6 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.BeanUtils;
@@ -64,7 +65,12 @@ class ContractQueryServiceTest {
     @Mock
     private InviteRepository inviteRepository;
 
-    @InjectMocks
+    @Mock
+    private OfferRepository offerRepository;
+
+    @Mock
+    private OfferInstallmentRepository installmentRepository;
+
     private ContractQueryService service;
 
     private final List<ContractStatusHistory> histories = new ArrayList<>();
@@ -74,6 +80,8 @@ class ContractQueryServiceTest {
     /** 빌려주는 사람이 QR을 띄운 계약 */
     @BeforeEach
     void setUp() {
+        service = new ContractQueryService(contractRepository, peerLinkRepository, historyRepository, inviteRepository,
+                new NegotiationQueryService(contractRepository, offerRepository, installmentRepository));
         contract = entity(Contract.class);
         set(contract, "id", CONTRACT_ID);
         set(contract, "linkId", LINK_ID);
@@ -147,6 +155,7 @@ class ContractQueryServiceTest {
             mode = EnumSource.Mode.EXCLUDE)
     void 연결_단계가_아니면_연결_만료_시각이_없다(ContractStatus status) {
         changeStatus(status, LENDER, 10);
+        set(link, "connectedAt", at(10));
 
         assertThat(detailFor(LENDER).expiresAt()).isNull();
     }
@@ -183,6 +192,25 @@ class ContractQueryServiceTest {
         changeStatus(ContractStatus.NEGOTIATING, BORROWER, 2);
 
         assertThat(detailFor(LENDER).joinedAt()).isEqualTo(at(2));
+    }
+
+    @Test
+    void 협상_전에는_차례와_제안이_없고_시작하면_빌리는_사람이_24시간_안에_제안한다() {
+        assertThat(detailFor(LENDER)).satisfies(detail -> {
+            assertThat(detail.turnRole()).isNull();
+            assertThat(detail.counterRemaining()).isNull();
+        });
+        changeStatus(ContractStatus.NEGOTIATING, LENDER, 2);
+        set(link, "connectedAt", at(2));
+
+        var detail = detailFor(BORROWER);
+
+        assertThat(detail.myAction()).isEqualTo(MyAction.PROPOSE);
+        assertThat(detailFor(LENDER).myAction()).isEqualTo(MyAction.WAIT_OFFER);
+        assertThat(detail.turnRole()).isEqualTo(PartyRole.BORROWER);
+        assertThat(detail.turnExpiresAt()).isEqualTo(at(2).plus(Duration.ofHours(24)));
+        assertThat(detail.latestOffer()).isNull();
+        assertThat(detail.counterRemaining()).isEqualTo(5);
     }
 
     @Test

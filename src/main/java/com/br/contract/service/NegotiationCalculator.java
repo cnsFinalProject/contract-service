@@ -30,7 +30,7 @@ class NegotiationCalculator {
     private final List<Offer> offers;
 
     /**
-     * @param startedAt 협상이 시작된 시각
+     * @param startedAt 협상이 시작된 시각. 답 기한을 쓰지 않으면 null이어도 된다
      * @param offers    이 계약의 모든 제안. 보낸 순서
      */
     NegotiationCalculator(Long lenderId, Long borrowerId, Instant startedAt, List<Offer> offers) {
@@ -43,6 +43,16 @@ class NegotiationCalculator {
     /** 마지막 제안. 거둔 것도 마지막일 수 있다. 첫 제안 전이면 null */
     Offer latest() {
         return offers.isEmpty() ? null : offers.getLast();
+    }
+
+    /** 거두지 않은 마지막 제안. 없으면 null */
+    Offer latestKept() {
+        return offers.stream().filter(NegotiationCalculator::isKept).reduce((first, second) -> second).orElse(null);
+    }
+
+    /** 이 사람에게 보여 줄 제안. 상대가 거둔 제안은 뺀다 */
+    List<Offer> visibleTo(Long userId) {
+        return offers.stream().filter(offer -> isKept(offer) || offer.getProposerId().equals(userId)).toList();
     }
 
     /**

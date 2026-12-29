@@ -22,18 +22,20 @@ import com.br.contract.repository.ClosedContract;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
 import com.br.contract.repository.InviteRepository;
+import com.br.contract.repository.OfferInstallmentRepository;
+import com.br.contract.repository.OfferRepository;
 import com.br.contract.repository.PeerLinkRepository;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.BeanUtils;
@@ -68,8 +70,19 @@ class ContractQueryServiceListTest {
     @Mock
     private InviteRepository inviteRepository;
 
-    @InjectMocks
+    @Mock
+    private OfferRepository offerRepository;
+
+    @Mock
+    private OfferInstallmentRepository installmentRepository;
+
     private ContractQueryService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new ContractQueryService(contractRepository, peerLinkRepository, historyRepository, inviteRepository,
+                new NegotiationQueryService(contractRepository, offerRepository, installmentRepository));
+    }
 
     @Test
     void 홈은_끝나지_않은_상태만_읽고_합의_전이면_금액과_회차_수가_null이다() {

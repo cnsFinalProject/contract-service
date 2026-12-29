@@ -14,7 +14,7 @@ import lombok.Builder;
  *
  * @param contractNo       합의 전이면 null
  * @param endReason        끝난 이유. 진행 중이면 null. 상대가 안전 확인에서 멈췄으면(SAFETY_STOP) QUIT으로 준다
- * @param amount           약속한 원금(원). TODO(3.3.3 협상): 합의 전이면 마지막 제안 금액. 지금은 null이다
+ * @param amount           약속한 원금(원). 합의 전이면 거두지 않은 마지막 제안의 금액이고, 제안이 없으면 null
  * @param installmentCount 회차 수. 합의 전이면 null
  * @param closedAt         계약이 끝난 시각(완납, 취소, 종료). 진행 중이면 null
  */

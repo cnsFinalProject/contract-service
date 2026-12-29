@@ -3,6 +3,7 @@ package com.br.contract.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -158,6 +159,97 @@ class NegotiationApiTest {
         call(LENDER, id, "/end", body)
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
         assertThat(jdbc.queryForObject("select stts_cd from tb_ctrt_m", String.class)).isEqualTo("NEGOTIATING");
+    }
+
+    @Test
+    void 상대가_거둔_제안은_기록에서_빠지고_상세에는_거뒀다는_것만_남는다() throws Exception {
+        long id = negotiating();
+        propose(BORROWER, id, 1, 100);
+        int counterId = propose(LENDER, id, 2, 200);
+        call(LENDER, id, "/offers/" + counterId + "/withdraw", "{\"version\":3}").andExpect(status().isOk());
+
+        read(LENDER, "/contracts/" + id + "/offers")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].round").value(1))
+                .andExpect(jsonPath("$.items[0].status").value("COUNTERED"))
+                .andExpect(jsonPath("$.items[1].status").value("WITHDRAWN"))
+                .andExpect(jsonPath("$.items[1].terms.amount").value(200))
+                .andExpect(jsonPath("$.items[1].changedFields[0]").value("amount"))
+                .andExpect(jsonPath("$.finalTerms").isEmpty());
+        read(BORROWER, "/contracts/" + id + "/offers")
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].terms.amount").value(100));
+
+        read(BORROWER, "/contracts/" + id)
+                .andExpect(jsonPath("$.latestOffer.offerId").value(counterId))
+                .andExpect(jsonPath("$.latestOffer.status").value("WITHDRAWN"))
+                .andExpect(jsonPath("$.latestOffer.terms").isEmpty())
+                .andExpect(jsonPath("$.latestOffer.changedFields").isEmpty())
+                .andExpect(jsonPath("$.myAction").value("WAIT_OFFER"))
+                .andExpect(jsonPath("$.turnRole").value("LENDER"));
+        read(LENDER, "/contracts/" + id)
+                .andExpect(jsonPath("$.latestOffer.terms.amount").value(200))
+                .andExpect(jsonPath("$.myAction").value("PROPOSE"));
+        read(BORROWER, "/me/contracts?scope=ACTIVE").andExpect(jsonPath("$.items[0].amount").value(100));
+    }
+
+    @Test
+    void 제안을_받은_사람은_답할_차례이고_끝난_뒤에도_마지막_조건을_볼_수_있다() throws Exception {
+        long id = negotiating();
+        propose(BORROWER, id, 1, 100);
+
+        read(LENDER, "/contracts/" + id)
+                .andExpect(jsonPath("$.myAction").value("RESPOND_OFFER"))
+                .andExpect(jsonPath("$.turnExpiresAt").isNotEmpty())
+                .andExpect(jsonPath("$.counterRemaining").value(5));
+        read(LENDER, "/me/contracts?scope=ACTIVE")
+                .andExpect(jsonPath("$.items[0].amount").value(100))
+                .andExpect(jsonPath("$.items[0].myAction").value("RESPOND_OFFER"))
+                .andExpect(jsonPath("$.items[0].installmentCount").isEmpty());
+
+        call(LENDER, id, "/end", "{\"reason\":\"REJECTED\",\"version\":2}").andExpect(status().isOk());
+        read(BORROWER, "/contracts/" + id + "/offers")
+                .andExpect(jsonPath("$.items[0].status").value("REJECTED"))
+                .andExpect(jsonPath("$.finalTerms.amount").value(100));
+        read(BORROWER, "/contracts/" + id)
+                .andExpect(jsonPath("$.turnRole").value("LENDER"))
+                .andExpect(jsonPath("$.turnExpiresAt").isEmpty())
+                .andExpect(jsonPath("$.endedByRole").value("LENDER"))
+                .andExpect(jsonPath("$.latestOffer.terms.amount").value(100));
+        read(BORROWER, "/me/contracts?scope=CLOSED").andExpect(jsonPath("$.items[0].amount").value(100));
+    }
+
+    @Test
+    void 답을_기다리다_그만둔_협상에는_답_기한이_없다() throws Exception {
+        long id = negotiating();
+        propose(BORROWER, id, 1, 100);
+        call(BORROWER, id, "/end", "{\"reason\":\"QUIT\"}").andExpect(status().isOk());
+
+        read(LENDER, "/contracts/" + id)
+                .andExpect(jsonPath("$.turnExpiresAt").isEmpty())
+                .andExpect(jsonPath("$.turnRole").value("LENDER"));
+    }
+
+    @Test
+    void 기록은_당사자만_보고_없는_계약이면_404다() throws Exception {
+        long id = negotiating();
+
+        read(3L, "/contracts/" + id + "/offers").andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("NOT_PARTY"));
+        read(LENDER, "/contracts/" + (id + 1000) + "/offers").andExpect(status().isNotFound());
+        read(LENDER, "/contracts/" + id + "/offers").andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    private int propose(long userId, long id, int version, long amount) throws Exception {
+        return JsonPath.read(call(userId, id, "/offers", offer(version, amount, null))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.offer.offerId");
+    }
+
+    private ResultActions read(long userId, String path) throws Exception {
+        return mockMvc.perform(get("/api/v1" + path)
+                .header(GatewayHeaders.USER_ID, userId).header(GatewayHeaders.USER_ROLE, "USER"));
     }
 
     private long negotiating() {
