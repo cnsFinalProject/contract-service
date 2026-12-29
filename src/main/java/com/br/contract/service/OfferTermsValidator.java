@@ -15,6 +15,8 @@ class OfferTermsValidator {
 
     private static final int INSTALLMENT_MAX = 12;
 
+    private static final int MESSAGE_MAX = 100;
+
     /** DB DATE와 차용증이 다룰 수 있는 마지막 해 */
     private static final int YEAR_MAX = 9999;
 
@@ -45,6 +47,11 @@ class OfferTermsValidator {
         validateEach(items, today, errors);
         if (errors.isEmpty()) {
             validateTotals(request, errors);
+        }
+        // 앱과 DB가 세는 대로 이모지도 한 글자로 센다
+        String message = request.message();
+        if (message != null && message.codePointCount(0, message.length()) > MESSAGE_MAX) {
+            errors.add(new FieldError("message", MESSAGE_MAX + "자까지 쓸 수 있어요."));
         }
         return errors;
     }

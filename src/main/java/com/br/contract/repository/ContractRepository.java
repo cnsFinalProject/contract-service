@@ -122,6 +122,15 @@ public interface ContractRepository extends JpaRepository<Contract, Long> {
             """)
     int changeStatus(Long contractId, ContractStatus from, ContractStatus to, String actor);
 
+    /** 협상 중에 제안을 보내거나 거둠. 상태는 그대로이고 앱이 차례를 대조하는 version만 올린다 */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Contract c
+            set c.version = c.version + 1, c.updatedBy = :actor
+            where c.id = :contractId and c.status = NEGOTIATING
+            """)
+    int increaseVersion(Long contractId, String actor);
+
     /**
      * 연결 거절과 취소.
      *

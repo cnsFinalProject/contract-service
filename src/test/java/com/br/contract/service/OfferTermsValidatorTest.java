@@ -91,6 +91,25 @@ class OfferTermsValidatorTest {
         return validator.validate(request, TODAY).stream().map(FieldError::field).toList();
     }
 
+    @Test
+    void 보낼_말은_이모지도_한_글자로_세어_100자까지다() {
+        assertThat(fields(message("😀".repeat(100)))).isEmpty();
+        assertThat(fields(message("  " + "가".repeat(100) + "\n"))).isEmpty();
+        assertThat(fields(message("가".repeat(101)))).containsExactly("message");
+    }
+
+    @Test
+    void 공백뿐인_말은_안_쓴_것으로_본다() {
+        assertThat(message(" \n ").message()).isNull();
+        assertThat(message(" 안녕 ").message()).isEqualTo("안녕");
+    }
+
+    private static OfferProposeRequest message(String message) {
+        var day = LocalDate.of(2027, 1, 31);
+        return new OfferProposeRequest(1, 100L, day,
+                List.of(new OfferProposeRequest.Installment(1, day, 100L)), message);
+    }
+
     private static OfferProposeRequest request(long amount, LocalDate dueDate,
                                                List<OfferProposeRequest.Installment> items) {
         return new OfferProposeRequest(1, amount, dueDate, items, null);

@@ -19,5 +19,8 @@ public enum SignalType {
     CONNECT_REJECTED,
 
     /** RT-05 상대가 연결을 끊음 */
-    CONNECT_CANCELLED
+    CONNECT_CANCELLED,
+
+    /** RT-06 조건을 제안하거나 역제안함 */
+    OFFER_SENT
 }

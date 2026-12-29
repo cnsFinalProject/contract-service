@@ -21,6 +21,11 @@ public record OfferProposeRequest(
         String message
 ) {
 
+    /** 앞뒤 공백을 떼고, 남는 글이 없으면 안 쓴 것으로 본다 */
+    public OfferProposeRequest {
+        message = message == null || message.isBlank() ? null : message.strip();
+    }
+
     /** @param seq 1부터 */
     public record Installment(@NotNull Integer seq, @NotNull LocalDate dueDate, @NotNull Long amount) {
     }

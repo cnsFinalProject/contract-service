@@ -36,7 +36,6 @@ class NegotiationCalculatorTest {
         assertThat(calculator.myActionOf(LENDER)).isEqualTo(MyAction.WAIT_OFFER);
         assertThat(calculator.turnExpiresAt()).isEqualTo(Instant.parse("2026-12-30T01:00:00.123Z"));
         assertThat(calculator.counterRemaining()).isEqualTo(5);
-        assertThat(calculator.nextIsCounter()).isFalse();
         assertThat(calculator.nextSequence()).isEqualTo(1);
     }
 
@@ -51,7 +50,6 @@ class NegotiationCalculatorTest {
         // DB에서 다시 읽은 값과 같게 밀리초까지다
         assertThat(calculator.turnExpiresAt()).isEqualTo(Instant.parse("2026-12-30T02:00:00.123Z"));
         assertThat(calculator.counterRemaining()).isEqualTo(5);
-        assertThat(calculator.nextIsCounter()).isTrue();
     }
 
     @Test
@@ -88,7 +86,6 @@ class NegotiationCalculatorTest {
     @Test
     void 거둔_제안은_역제안_횟수에_세지_않는다() {
         add(BORROWER, OfferStatus.WITHDRAWN);
-        assertThat(calculator().nextIsCounter()).isFalse();
         assertThat(calculator().counterRemaining()).isEqualTo(5);
 
         add(BORROWER, OfferStatus.COUNTERED);

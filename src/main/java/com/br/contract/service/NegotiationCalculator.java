@@ -90,11 +90,6 @@ class NegotiationCalculator {
         return (int) Math.max(0, COUNTER_MAX - counters);
     }
 
-    /** 다음에 보내는 제안이 역제안인지. 첫 제안을 거두고 다시 쓰는 것은 역제안이 아니다 */
-    boolean nextIsCounter() {
-        return offers.stream().anyMatch(NegotiationCalculator::isKept);
-    }
-
     /** 이 사람에게 남은 거두기 수. 상대가 거둔 것은 세지 않는다 */
     int withdrawRemaining(Long userId) {
         long withdrawn = offers.stream()
