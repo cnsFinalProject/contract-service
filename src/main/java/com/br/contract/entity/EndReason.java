@@ -24,5 +24,13 @@ public enum EndReason {
     CONNECT_EXPIRED,
     INVITE_DECLINED,
     INVITE_WITHDRAWN,
-    INVITE_EXPIRED
+    INVITE_EXPIRED;
+
+    /** QR로 연결하다가 협상을 시작하기 전에 끊긴 것 */
+    public boolean isQrConnectEnded() {
+        return switch (this) {
+            case CONNECT_REJECTED, CONNECT_CANCELLED, CONNECT_EXPIRED -> true;
+            default -> false;
+        };
+    }
 }

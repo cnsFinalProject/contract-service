@@ -24,7 +24,9 @@ spring:
           default:
             connect-timeout: 1000
             read-timeout: 2000
+
 br:
+  # user · trade 내부 API 주소. 이름과 기본값은 gateway와 같다
   user:
     base-url: ${USER_URL:http://user-service:8080}
   trade:

@@ -45,7 +45,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class ContractQueryService {
 
-    private static final Duration CONNECT_TTL = Duration.ofMinutes(3);
     private static final Duration DISBURSE_TTL = Duration.ofHours(24);
     private static final Duration OFFERS_KEEP = Duration.ofDays(30);
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
@@ -142,7 +141,7 @@ public class ContractQueryService {
 
     /** API-CTR-02 */
     @Transactional(readOnly = true)
-    public ContractDetailResponse getDetail(Long contractId, Long userId) {
+    public Detail getDetail(Long contractId, Long userId) {
         Contract contract = contractRepository.findById(contractId)
                 .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
         PartyRole myRole = contract.roleOf(userId);
@@ -160,7 +159,7 @@ public class ContractQueryService {
         // 서명이 끝난 뒤의 취소는 "연결이나 협상이 끝난" 것이 아니다
         boolean endedBeforeSigned = end != null && concludedAt == null;
 
-        return ContractDetailResponse.builder()
+        ContractDetailResponse response = ContractDetailResponse.builder()
                 .contractId(contract.getId())
                 .contractNo(contract.getContractNo())
                 .method(link.getMethod())
@@ -175,13 +174,25 @@ public class ContractQueryService {
                 // 초대는 수락하면 바로 협상이라 PEER_JOINED를 거치지 않는다
                 .joinedAt(link.getMethod() == ConnectMethod.INVITE
                         ? link.getConnectedAt() : firstTimeOf(histories, ContractStatus.PEER_JOINED))
-                .expiresAt(isConnecting(status) ? expiresAt(link) : null)
+                .expiresAt(status.isConnecting() ? expiresAt(link) : null)
                 .connectedAt(link.getConnectedAt())
                 .endedAt(endedBeforeSigned ? end.getCreatedAt() : null)
                 .endedByRole(endedBeforeSigned && enderId != null ? contract.roleOf(enderId) : null)
                 .closedAt(closedAt(contract, end))
                 .offersPurgeAt(status == ContractStatus.ENDED ? end.getCreatedAt().plus(OFFERS_KEEP) : null)
                 .build();
+        // TODO(3.3.2.2 초대): 받기 전에는 이름 일부만 준다. 그 전까지는 상대를 주지 않는다
+        Long peerId = status == ContractStatus.WAITING_PEER ? null
+                : myRole == PartyRole.LENDER ? contract.getBorrowerId() : contract.getLenderId();
+        return new Detail(response, peerId);
+    }
+
+    /**
+     * 상대 정보를 뺀 계약 상세. 상대 정보는 트랜잭션이 끝난 뒤 ContractDetailService가 채운다.
+     *
+     * @param peerId 상대가 아직 없으면 null
+     */
+    public record Detail(ContractDetailResponse response, Long peerId) {
     }
 
     /** INT-CTR-02. 당사자가 아닌 것은 오류가 아니라 정상 응답이다. 막을지는 부르는 서비스가 정한다 */
@@ -245,18 +256,11 @@ public class ContractQueryService {
         };
     }
 
-    /** 초대는 저장된 만료 시각, QR은 처음 연 때부터 3분이다. QR을 찍어도 늘어나지 않는다 */
+    /** 초대는 저장된 만료 시각, QR은 처음 연 때부터 3분이다 */
     private Instant expiresAt(PeerLink link) {
         return link.getMethod() == ConnectMethod.INVITE
                 ? inviteRepository.findFirstByLinkIdOrderByIdDesc(link.getId()).map(Invite::getExpiresAt).orElseThrow()
-                : link.getCreatedAt().plus(CONNECT_TTL);
-    }
-
-    private static boolean isConnecting(ContractStatus status) {
-        return switch (status) {
-            case WAITING_PEER, PEER_JOINED, PEER_CONFIRMED -> true;
-            default -> false;
-        };
+                : link.qrExpiresAt();
     }
 
     /** 취소되거나 종료된 계약이면 그렇게 바뀐 행, 아니면 null */

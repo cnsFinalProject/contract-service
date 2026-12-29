@@ -14,7 +14,7 @@ import com.br.common.error.BusinessException;
 import com.br.contract.client.RemainingInstallmentsResponse;
 import com.br.contract.client.TradeClient;
 import com.br.contract.client.UserClient;
-import com.br.contract.client.UserSummaryResponse;
+import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.dto.BorrowedContractsResponse;
 import com.br.contract.dto.ChangeValidateRequest;
 import com.br.contract.dto.ChangeValidateResponse;
@@ -194,7 +194,7 @@ class ChangeRequestServiceTest {
     void 빌린_계약마다_진행_중_변경과_남은_횟수와_내_요청의_거절_이력을_준다() {
         when(contracts.findByBorrowerIdAndStatusOrderById(BORROWER, ContractStatus.REPAYING))
                 .thenReturn(List.of(contract(CONTRACT, ContractStatus.REPAYING), contract(11L, ContractStatus.REPAYING)));
-        when(users.getSummary(LENDER)).thenReturn(new UserSummaryResponse("김테스트"));
+        when(users.getSummary(LENDER)).thenReturn(new UserSummaryResponse("김테스트", null, null, null));
         history(request(1, 1, ChangeType.SPLIT, BORROWER, ChangeStatus.APPLIED),
                 request(2, 1, ChangeType.POSTPONE, LENDER, ChangeStatus.REJECTED),
                 request(3, 1, ChangeType.POSTPONE, BORROWER, ChangeStatus.REJECTED),
