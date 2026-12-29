@@ -7,5 +7,10 @@ public enum PartyRole {
     LENDER,
 
     /** 빌리는 사람 */
-    BORROWER
+    BORROWER;
+
+    /** 상대가 맡는 역할 */
+    public PartyRole opposite() {
+        return this == LENDER ? BORROWER : LENDER;
+    }
 }

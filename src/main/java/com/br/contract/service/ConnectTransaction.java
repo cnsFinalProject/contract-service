@@ -6,6 +6,7 @@ import com.br.common.event.EventPublisher;
 import com.br.common.persistence.Auditor;
 import com.br.contract.dto.CancelConnectResponse;
 import com.br.contract.dto.ConnectedResponse;
+import com.br.contract.dto.DeclineInviteResponse;
 import com.br.contract.dto.JoinResponse;
 import com.br.contract.dto.PeerConfirmResponse;
 import com.br.contract.dto.QrTokenResponse;
@@ -16,6 +17,8 @@ import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.ContractStatusHistory;
 import com.br.contract.entity.EndReason;
 import com.br.contract.entity.FaceToFaceRecord;
+import com.br.contract.entity.Invite;
+import com.br.contract.entity.InviteStatus;
 import com.br.contract.entity.PartyRole;
 import com.br.contract.entity.PeerAnswer;
 import com.br.contract.entity.PeerConfirmation;
@@ -28,6 +31,7 @@ import com.br.contract.event.SignalType;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
 import com.br.contract.repository.FaceToFaceRecordRepository;
+import com.br.contract.repository.InviteRepository;
 import com.br.contract.repository.PeerConfirmationRepository;
 import com.br.contract.repository.PeerLinkRepository;
 import com.br.contract.repository.QrIssueRepository;
@@ -48,10 +52,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class ConnectTransaction {
 
     private static final Duration QR_TTL = Duration.ofSeconds(30);
+    private static final Duration INVITE_TTL = Duration.ofMinutes(3);
 
     private final ContractRepository contractRepository;
     private final PeerLinkRepository peerLinkRepository;
     private final QrIssueRepository qrIssueRepository;
+    private final InviteRepository inviteRepository;
     private final PeerConfirmationRepository confirmationRepository;
     private final FaceToFaceRecordRepository faceToFaceRecordRepository;
     private final ContractStatusHistoryRepository historyRepository;
@@ -69,6 +75,98 @@ public class ConnectTransaction {
         log.info("계약 상태 변경 contractId={} from=null to={}", contract.getId(), contract.getStatus());
         return new JoinResponse(
                 contract.getId(), contract.getStatus(), qr.token(), qr.tokenExpiresAt(), qr.expiresAt());
+    }
+
+    /**
+     * API-CTR-04의 초대. 연결, 계약, 첫 이력, 초대를 함께 만든다. 받은 사람은 초대 행에만 적는다.
+     * 수락하지도 않은 사람이 당사자가 되면 그 사람의 홈에 계약이 뜨고 탈퇴가 막힌다.
+     */
+    @Transactional
+    public JoinResponse sendInvite(Long senderId, PartyRole senderRole, Long receiverId, String senderNameMasked) {
+        PeerLink link = peerLinkRepository.save(PeerLink.openByInvite(senderId, senderRole));
+        Contract contract = contractRepository.save(Contract.openByInvite(link.getId(), senderId, senderRole));
+        historyRepository.save(ContractStatusHistory.byUser(
+                contract.getId(), null, ContractStatus.WAITING_PEER, senderId));
+        Instant expiresAt = now().plus(INVITE_TTL);
+        inviteRepository.save(Invite.send(link.getId(), senderId, receiverId, expiresAt));
+        eventPublisher.publish("signal", contract.getId().toString(),
+                SignalEvent.invited(contract, receiverId, senderNameMasked));
+
+        log.info("계약 상태 변경 contractId={} from=null to={}", contract.getId(), contract.getStatus());
+        return new JoinResponse(contract.getId(), contract.getStatus(), null, null, expiresAt);
+    }
+
+    /** API-CTR-12의 앞부분. 볼 수 없는 초대면 user를 부르기 전에 거절한다 */
+    @Transactional(readOnly = true)
+    public Long findInviteSender(Long contractId, Long userId) {
+        Contract contract = contractRepository.findById(contractId)
+                .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
+        return findOpenInvite(contract, userId).getSenderId();
+    }
+
+    /** @param receiverRole 받은 사람이 맡을 역할 */
+    public record OpenedInvite(PartyRole receiverRole, Instant expiresAt) {
+    }
+
+    /** API-CTR-12. 처음 열 때만 연 시각을 남긴다. 계약의 version은 올리지 않는다. 올리면 보낸 사람의 거두기가 막힌다 */
+    @Transactional
+    public OpenedInvite openInvite(Long contractId, Long userId) {
+        // 계약 행을 먼저 잠그고 다시 판단한다. user를 부르는 동안 보낸 사람이 거뒀을 수 있다
+        Contract contract = contractRepository.findByIdForUpdate(contractId)
+                .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
+        Invite invite = findOpenInvite(contract, userId);
+        if (invite.getStatus() == InviteStatus.SENT) {
+            requireOneRow(inviteRepository.open(invite.getId(), now(), Auditor.current()), contractId);
+        }
+        PeerLink link = peerLinkRepository.findById(contract.getLinkId()).orElseThrow();
+        return new OpenedInvite(link.getRequesterRole().opposite(), invite.getExpiresAt());
+    }
+
+    /** API-CTR-13. 받은 사람이 당사자가 되고 바로 협상이 시작된다. 중간 상태가 없다 */
+    @Transactional
+    public ConnectedResponse acceptInvite(Long contractId, Long userId, String deviceId) {
+        Contract contract = contractRepository.findByIdForUpdate(contractId)
+                .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
+        Invite invite = findOpenInvite(contract, userId);
+        if (invite.getStatus() != InviteStatus.OPENED) {
+            // 초대를 열어 보낸 사람을 확인한 뒤에만 수락할 수 있다
+            throw new BusinessException(CommonErrorCode.INVALID_STATE, Map.of("status", contract.getStatus()));
+        }
+        Long linkId = contract.getLinkId();
+        String actor = Auditor.current();
+        Instant now = now();
+        requireOneRow(contractRepository.acceptInvite(contractId, userId, actor), contractId);
+        requireOneRow(peerLinkRepository.confirmInvite(linkId, userId, now, actor), contractId);
+        requireOneRow(inviteRepository.accept(invite.getId(), now, actor), contractId);
+        confirmationRepository.save(PeerConfirmation.of(linkId, userId, PeerAnswer.YES, now, deviceId));
+        historyRepository.save(ContractStatusHistory.byUser(
+                contractId, ContractStatus.WAITING_PEER, ContractStatus.NEGOTIATING, userId));
+        publishSignal(SignalType.CONNECT_CONFIRMED, contractId, invite.getSenderId(), userId);
+        log.info("계약 상태 변경 contractId={} from={} to={}",
+                contractId, ContractStatus.WAITING_PEER, ContractStatus.NEGOTIATING);
+        return new ConnectedResponse(ContractStatus.NEGOTIATING, PartyRole.BORROWER);
+    }
+
+    /** API-CTR-14. 받은 사람은 끝까지 당사자가 되지 않는다. 열지 않은 초대도 거절할 수 있다 */
+    @Transactional
+    public DeclineInviteResponse declineInvite(Long contractId, Long userId, String deviceId) {
+        Contract contract = contractRepository.findByIdForUpdate(contractId)
+                .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
+        Invite invite = findOpenInvite(contract, userId);
+        Long linkId = contract.getLinkId();
+        String actor = Auditor.current();
+        Instant now = now();
+        requireOneRow(contractRepository.cancel(contractId, ContractStatus.WAITING_PEER, contract.getVersion(),
+                EndReason.INVITE_DECLINED, now, actor), contractId);
+        requireOneRow(peerLinkRepository.close(linkId, PeerLinkStatus.REJECTED, actor), contractId);
+        requireOneRow(inviteRepository.close(invite.getId(), InviteStatus.DECLINED, now, actor), contractId);
+        confirmationRepository.save(PeerConfirmation.of(linkId, userId, PeerAnswer.NO, now, deviceId));
+        historyRepository.save(ContractStatusHistory.byUser(
+                contractId, ContractStatus.WAITING_PEER, ContractStatus.CANCELLED, userId));
+        publishSignal(SignalType.CONNECT_REJECTED, contractId, invite.getSenderId());
+        log.info("계약 상태 변경 contractId={} from={} to={}",
+                contractId, ContractStatus.WAITING_PEER, ContractStatus.CANCELLED);
+        return new DeclineInviteResponse(ContractStatus.CANCELLED);
     }
 
     /** API-CTR-05. 상태가 그대로라 계약의 version은 올리지 않는다. 올리면 띄운 사람의 취소가 30초마다 막힌다 */
@@ -171,7 +269,7 @@ public class ConnectTransaction {
 
     /**
      * API-CTR-10. 연결 단계면 두 사람 모두 끊을 수 있고, 3분이 지나도 받는다. 막으면 그 계약을 끝낼 방법이 없다.
-     * TODO(3.3.2.2): 초대 거두기(INVITE_WITHDRAWN)
+     * 초대는 보낸 사람만 당사자라 보낸 사람만 거둘 수 있고, 받은 사람이 열어 본 뒤에도 수락하기 전이면 된다.
      *
      * @param version 앱이 마지막으로 읽은 값. 그사이 상대가 찍었으면 다르고, 확인하지 않은 상대와의 연결을 끊지 않는다
      */
@@ -184,24 +282,65 @@ public class ConnectTransaction {
         }
         ContractStatus from = contract.getStatus();
         PeerLink link = peerLinkRepository.findById(contract.getLinkId()).orElseThrow();
-        if (!from.isConnecting() || link.getMethod() != ConnectMethod.QR) {
+        if (!from.isConnecting()) {
             throw new BusinessException(CommonErrorCode.INVALID_STATE, Map.of("status", from));
         }
         if (contract.getVersion() != version) {
             throw new BusinessException(ContractErrorCode.VERSION_CONFLICT);
         }
+        boolean invited = link.getMethod() == ConnectMethod.INVITE;
+        EndReason endReason = invited ? EndReason.INVITE_WITHDRAWN : EndReason.CONNECT_CANCELLED;
         String actor = Auditor.current();
-        requireOneRow(contractRepository.cancel(
-                contractId, from, version, EndReason.CONNECT_CANCELLED, now(), actor), contractId);
-        qrIssueRepository.expireIssued(link.getId(), actor);
+        Instant now = now();
+        requireOneRow(contractRepository.cancel(contractId, from, version, endReason, now, actor), contractId);
         requireOneRow(peerLinkRepository.close(link.getId(), PeerLinkStatus.CANCELLED, actor), contractId);
         historyRepository.save(ContractStatusHistory.byUser(contractId, from, ContractStatus.CANCELLED, userId));
-        Long peerId = peerOf(contract, userId);
-        if (peerId != null) {
-            publishSignal(SignalType.CONNECT_CANCELLED, contractId, peerId);
+        if (invited) {
+            withdrawInvite(contractId, link.getId(), now, actor);
+        } else {
+            qrIssueRepository.expireIssued(link.getId(), actor);
+            Long peerId = peerOf(contract, userId);
+            if (peerId != null) {
+                publishSignal(SignalType.CONNECT_CANCELLED, contractId, peerId);
+            }
         }
         log.info("계약 상태 변경 contractId={} from={} to={}", contractId, from, ContractStatus.CANCELLED);
-        return new CancelConnectResponse(ContractStatus.CANCELLED, EndReason.CONNECT_CANCELLED);
+        return new CancelConnectResponse(ContractStatus.CANCELLED, endReason);
+    }
+
+    /** 초대 행을 거둔 것으로 끝내고 받은 사람의 화면을 바꾼다. 받은 사람은 계약에 없어 초대에서 읽는다 */
+    private void withdrawInvite(Long contractId, Long linkId, Instant now, String actor) {
+        Invite invite = inviteRepository.findFirstByLinkIdOrderByIdDesc(linkId).orElseThrow();
+        requireOneRow(inviteRepository.close(invite.getId(), InviteStatus.WITHDRAWN, now, actor), contractId);
+        Contract cancelled = contractRepository.findById(contractId).orElseThrow();
+        eventPublisher.publish("signal", contractId.toString(),
+                SignalEvent.withdrawn(cancelled, invite.getReceiverId()));
+    }
+
+    /**
+     * 이 사람이 받았고 아직 답할 수 있는 초대를 찾는다. 구조 문서 7장의 판단 순서다.
+     * 받은 사람이 아니면 초대가 어떤 상태인지도 알려 주지 않는다. 보낸 사람 본인이어도 같다.
+     *
+     * @return 상태가 SENT이거나 OPENED인 초대
+     */
+    private Invite findOpenInvite(Contract contract, Long userId) {
+        Invite invite = inviteRepository.findFirstByLinkIdOrderByIdDesc(contract.getLinkId()).orElse(null);
+        if (invite == null || !userId.equals(invite.getReceiverId())) {
+            throw new BusinessException(ContractErrorCode.NOT_INVITEE);
+        }
+        InviteStatus status = invite.getStatus();
+        if (status == InviteStatus.WITHDRAWN) {
+            throw new BusinessException(ContractErrorCode.INVITE_WITHDRAWN);
+        }
+        boolean waiting = status == InviteStatus.SENT || status == InviteStatus.OPENED;
+        // 만료 작업(3.3.8)이 돌기 전에도 3분이 지났으면 만료로 답한다
+        if (status == InviteStatus.EXPIRED || (waiting && !now().isBefore(invite.getExpiresAt()))) {
+            throw new BusinessException(ContractErrorCode.INVITE_EXPIRED);
+        }
+        if (!waiting) {
+            throw new BusinessException(CommonErrorCode.INVALID_STATE, Map.of("status", contract.getStatus()));
+        }
+        return invite;
     }
 
     private void joinPeer(Contract contract, QrIssue qr, Long userId) {
@@ -272,17 +411,13 @@ public class ConnectTransaction {
 
     /** 구조 문서 3장의 판단 순서. QR의 만료 시각은 연결의 3분을 넘지 않으므로 QR의 시각만 본다 */
     private static Scan checkScan(QrIssue qr, Contract contract, Long userId) {
-        if (qr.getRequesterId().equals(userId)) {
-            throw new BusinessException(ContractErrorCode.SELF_SCAN);
+        if (qr.getStatus() == QrIssueStatus.SCANNED && contract.getStatus() == ContractStatus.PEER_JOINED
+                && userId.equals(contract.getBorrowerId())) {
+            return Scan.RETRY;
         }
-        if (qr.getStatus() == QrIssueStatus.SCANNED) {
-            if (contract.getStatus() == ContractStatus.PEER_JOINED && userId.equals(contract.getBorrowerId())) {
-                return Scan.RETRY;
-            }
-            throw new BusinessException(ContractErrorCode.JOIN_ALREADY_USED);
-        }
-        if (qr.getStatus() != QrIssueStatus.ISSUED || !now().isBefore(qr.getExpiresAt())
-                || contract.getStatus() != ContractStatus.WAITING_PEER) {
+        // 내 QR, 이미 찍힌 QR, 시간이 지난 QR을 나누지 않는다. 앱이 같은 창을 띄운다
+        if (qr.getRequesterId().equals(userId) || qr.getStatus() != QrIssueStatus.ISSUED
+                || !now().isBefore(qr.getExpiresAt()) || contract.getStatus() != ContractStatus.WAITING_PEER) {
             throw new BusinessException(ContractErrorCode.JOIN_EXPIRED);
         }
         return Scan.FIRST;
