@@ -77,8 +77,8 @@ public class ChangeRequestService {
                     history.stream()
                             .filter(r -> r.getStatus() == ChangeStatus.REJECTED
                                     && r.getRequesterId().equals(borrowerId))
-                            .map(r -> new Rejection(r.getId(), r.getType(), r.getStatus(), r.getRejectMessage(),
-                                    r.getAnsweredAt()))
+                            .map(r -> new Rejection(r.getId(), r.getType(), r.getStatus(), r.getRejectReasonCode(),
+                                    r.getRejectMessage(), r.getAnsweredAt()))
                             .toList());
         }).toList());
     }

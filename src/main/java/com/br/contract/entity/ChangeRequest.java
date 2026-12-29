@@ -67,6 +67,10 @@ public class ChangeRequest {
     @Column(name = "expry_dt")
     private Instant expiresAt;
 
+    /** 거절 이유 코드. MORE_INSTALLMENTS · DATE · AMOUNT · OTHER. 고르지 않았으면 null */
+    @Column(name = "rfsl_rsn_cd")
+    private String rejectReasonCode;
+
     @Column(name = "rfsl_msg_cn")
     private String rejectMessage;
 

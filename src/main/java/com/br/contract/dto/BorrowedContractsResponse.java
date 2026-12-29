@@ -16,8 +16,6 @@ import java.util.List;
 public record BorrowedContractsResponse(List<Item> items) {
 
     /**
-     * TODO(결정필요): user-service가 실명만 줘서 lenderName도 실명이다. ai에 가린 이름을 줄지 정한다.
-     *
      * @param pendingChange 답이나 서명을 기다리는 변경 요청. 없으면 null
      * @param rejections    빌린 사람이 보낸 요청 가운데 거절된 것. 먼저 보낸 것부터
      */
@@ -39,10 +37,10 @@ public record BorrowedContractsResponse(List<Item> items) {
     }
 
     /**
-     * TODO(결정필요): 명세에 rejections[] 칸 이름이 없어 예전 API 레퍼런스의 이름을 썼다.
-     *
-     * @param reason 빌려준 사람이 쓴 문장. 안 썼으면 null
+     * @param reasonCode 거절 이유 코드. MORE_INSTALLMENTS · DATE · AMOUNT · OTHER. 고르지 않았으면 null
+     * @param reason     빌려준 사람이 쓴 문장. 안 썼으면 null
      */
-    public record Rejection(long changeId, ChangeType kind, ChangeStatus answer, String reason, Instant answeredAt) {
+    public record Rejection(long changeId, ChangeType kind, ChangeStatus answer, String reasonCode,
+            String reason, Instant answeredAt) {
     }
 }

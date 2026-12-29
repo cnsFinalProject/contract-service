@@ -209,6 +209,7 @@ class ChangeRequestServiceTest {
         assertThat(first.pendingChange().requesterRole()).isEqualTo(PartyRole.BORROWER);
         assertThat(first.limits()).isEqualTo(new BorrowedContractsResponse.Limits(1, 3, 2, 3, 1, 3));
         assertThat(first.rejections()).extracting(BorrowedContractsResponse.Rejection::changeId).containsExactly(31L);
+        assertThat(first.rejections().getFirst().reasonCode()).isEqualTo("DATE");
         assertThat(first.rejections().getFirst().reason()).isEqualTo("날짜가 너무 늦어요");
         BorrowedContractsResponse.Item second = items.getLast();
         assertThat(second.pendingChange()).isNull();
@@ -270,6 +271,7 @@ class ChangeRequestServiceTest {
         ReflectionTestUtils.setField(request, "requestNo", requestNo);
         ReflectionTestUtils.setField(request, "type", type);
         ReflectionTestUtils.setField(request, "status", status);
+        ReflectionTestUtils.setField(request, "rejectReasonCode", "DATE");
         ReflectionTestUtils.setField(request, "rejectMessage", "날짜가 너무 늦어요");
         ReflectionTestUtils.setField(request, "schedule", List.of(item("2", 7, 100_000), item("3", 30, 200_000)));
         return request;

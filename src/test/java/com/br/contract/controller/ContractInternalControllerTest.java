@@ -158,7 +158,7 @@ class ContractInternalControllerTest {
                 new BorrowedContractsResponse.Item(10L, 1L, "김테스트", null,
                         new BorrowedContractsResponse.Limits(1, 3, 2, 3, 0, 3),
                         List.of(new BorrowedContractsResponse.Rejection(7L, ChangeType.SPLIT,
-                                ChangeStatus.REJECTED, null, Instant.parse("2026-12-20T00:00:00Z")))))));
+                                ChangeStatus.REJECTED, "DATE", null, Instant.parse("2026-12-20T00:00:00Z")))))));
 
         mockMvc.perform(get("/internal/users/2/borrowed-contracts").header(ServiceTokenInterceptor.HEADER, TOKEN))
                 .andExpect(status().isOk())
@@ -169,6 +169,7 @@ class ContractInternalControllerTest {
                 .andExpect(jsonPath("$.items[0].limits.requestsInCurrent").value(2))
                 .andExpect(jsonPath("$.items[0].limits.requestsMax").value(3))
                 .andExpect(jsonPath("$.items[0].rejections[0].changeId").value(7))
+                .andExpect(jsonPath("$.items[0].rejections[0].reasonCode").value("DATE"))
                 .andExpect(jsonPath("$.items[0].rejections[0]").value(hasKey("reason")));
     }
 
