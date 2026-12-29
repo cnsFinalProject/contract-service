@@ -21,6 +21,7 @@ import com.br.contract.entity.PeerLink;
 import com.br.contract.repository.ClosedContract;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
+import com.br.contract.repository.ContractVersionRepository;
 import com.br.contract.repository.InviteRepository;
 import com.br.contract.repository.OfferInstallmentRepository;
 import com.br.contract.repository.OfferRepository;
@@ -71,6 +72,9 @@ class ContractQueryServiceListTest {
     private InviteRepository inviteRepository;
 
     @Mock
+    private ContractVersionRepository versionRepository;
+
+    @Mock
     private OfferRepository offerRepository;
 
     @Mock
@@ -81,6 +85,7 @@ class ContractQueryServiceListTest {
     @BeforeEach
     void setUp() {
         service = new ContractQueryService(contractRepository, peerLinkRepository, historyRepository, inviteRepository,
+                versionRepository,
                 new NegotiationQueryService(contractRepository, offerRepository, installmentRepository));
     }
 

@@ -10,13 +10,14 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.LocalDate;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 /**
  * 계약기본(tb_ctrt_m). 계약 상태와 지금 조건의 기준이다. 컬럼의 뜻과 CHECK 제약은 V2__init.sql 머리말에 있다.
- * 3.3.1(조회)에 필요한 컬럼만 매핑했다. 송금, 이자율, 상환 유형 컬럼은 그 기능을 만들 때 더한다.
+ * 3.3.1(조회)에 필요한 컬럼만 매핑했다. 송금, 이자율 컬럼은 그 기능을 만들 때 더한다.
  */
 @Entity
 @Table(name = "tb_ctrt_m")
@@ -53,6 +54,15 @@ public class Contract extends BaseTimeEntity {
     /** 원금(원). 합의 전이면 null */
     @Column(name = "prn_amt")
     private Long amount;
+
+    /** 갚을 기한. 합의 전이면 null */
+    @Column(name = "dudt_ymd")
+    private LocalDate dueDate;
+
+    /** 합의 전이면 null */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "rpmt_type_cd")
+    private RepaymentType repaymentType;
 
     /** 회차 수. DB 기본값이 1이라 합의 전에도 1이 들어 있다 */
     @Column(name = "inst_cnt")

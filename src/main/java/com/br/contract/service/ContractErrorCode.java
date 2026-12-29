@@ -17,7 +17,8 @@ public enum ContractErrorCode implements ErrorCode {
     INVITE_WITHDRAWN(HttpStatus.GONE, "상대가 초대를 거뒀어요."),
     TERMS_INVALID(HttpStatus.UNPROCESSABLE_CONTENT, "조건을 다시 확인해 주세요."),
     COUNTER_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "역제안 5번을 모두 썼어요. 받은 제안에 합의하거나 거절해 주세요."),
-    WITHDRAW_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "제안은 3번까지만 거둘 수 있어요.");
+    WITHDRAW_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "제안은 3번까지만 거둘 수 있어요."),
+    OFFER_DATE_PASSED(HttpStatus.CONFLICT, "첫 회차 날짜가 이미 됐어요. 날짜를 새로 정해야 합의할 수 있어요.");
 
     private final HttpStatus status;
     private final String message;

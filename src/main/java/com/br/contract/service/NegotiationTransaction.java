@@ -7,13 +7,17 @@ import com.br.common.event.EventPublisher;
 import com.br.common.persistence.Auditor;
 import com.br.contract.dto.ContractEndResponse;
 import com.br.contract.dto.MyAction;
+import com.br.contract.dto.OfferAgreeRequest;
+import com.br.contract.dto.OfferAgreeResponse;
 import com.br.contract.dto.OfferProposeRequest;
 import com.br.contract.dto.OfferProposeResponse;
+import com.br.contract.dto.OfferTermsResponse;
 import com.br.contract.dto.OfferWithdrawResponse;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.ContractStatusHistory;
+import com.br.contract.entity.ContractVersion;
 import com.br.contract.entity.EndReason;
 import com.br.contract.entity.Offer;
 import com.br.contract.entity.OfferInstallment;
@@ -24,12 +28,14 @@ import com.br.contract.event.SignalEvent;
 import com.br.contract.event.SignalType;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
+import com.br.contract.repository.ContractVersionRepository;
 import com.br.contract.repository.OfferInstallmentRepository;
 import com.br.contract.repository.OfferRepository;
 import com.br.contract.repository.PeerLinkRepository;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +59,7 @@ public class NegotiationTransaction {
     private final PeerLinkRepository peerLinkRepository;
     private final OfferRepository offerRepository;
     private final OfferInstallmentRepository installmentRepository;
+    private final ContractVersionRepository versionRepository;
     private final ContractStatusHistoryRepository historyRepository;
     private final NegotiationQueryService negotiationQueryService;
     private final OfferTermsValidator termsValidator;
@@ -130,6 +137,72 @@ public class NegotiationTransaction {
     }
 
     /**
+     * API-CTR-18의 앞부분. 합의할 수 있는지 읽기만 해서 보고, 원문을 만들 때 쓸 값을 준다.
+     * 답 기한은 여기서만 본다. 원문을 만드는 동안 24시간이 지나도 제때 누른 합의는 받는다.
+     */
+    @Transactional(readOnly = true)
+    public Agreement checkAgree(Long contractId, Long userId, OfferAgreeRequest request) {
+        Contract contract = contractRepository.findById(contractId)
+                .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
+        requireNegotiating(contract, userId, request.version());
+        NegotiationCalculator negotiation = readNegotiation(contract);
+        Offer offer = requireOfferToRespond(contract, negotiation, userId, request.offerId());
+        if (isExpired(negotiation)) {
+            throw invalidState(contract);
+        }
+        OfferTermsResponse terms = negotiationQueryService.toResponse(contract, negotiation, offer).terms();
+        requireFirstDueAhead(terms);
+        return new Agreement(contract.getLenderId(), contract.getBorrowerId(), contractNoOf(contract), terms);
+    }
+
+    /**
+     * 원문을 만들기 전에 읽은 합의 내용. 아직 아무것도 저장하지 않았다.
+     *
+     * @param contractNo 합의하면 저장할 문서번호
+     */
+    public record Agreement(Long lenderId, Long borrowerId, String contractNo, OfferTermsResponse terms) {
+    }
+
+    /**
+     * API-CTR-18의 뒷부분. 원문을 만드는 동안 상대가 제안을 거두거나 협상을 끝냈을 수 있어 잠그고 다시 확인한다.
+     *
+     * @param docHash document가 만든 원문의 지문
+     */
+    @Transactional
+    public OfferAgreeResponse agree(
+            Long contractId, Long userId, OfferAgreeRequest request, Agreement agreement, String docHash) {
+        Contract contract = lock(contractId);
+        requireNegotiating(contract, userId, request.version());
+        Offer offer = requireOfferToRespond(contract, readNegotiation(contract), userId, request.offerId());
+        OfferTermsResponse terms = agreement.terms();
+        requireFirstDueAhead(terms);
+
+        // 버전 행의 외래 키가 수락된 제안을 요구해 제안을 먼저 바꾼다
+        answer(offer, OfferStatus.ACCEPTED);
+        requireOneRow(contractRepository.agree(contractId, agreement.contractNo(), terms.amount(), terms.dueDate(),
+                offer.getRepaymentType(), offer.getInstallmentCount(), Auditor.current()), contractId);
+        versionRepository.save(ContractVersion.initial(contractId, agreement.contractNo(), offer.getId(),
+                new ContractVersion.Terms(terms.amount(), terms.dueDate(), terms.installments().stream()
+                        .map(i -> new ContractVersion.Installment(i.seq(), i.dueDate(), i.amount())).toList()),
+                docHash));
+        historyRepository.save(ContractStatusHistory.byUser(
+                contractId, ContractStatus.NEGOTIATING, ContractStatus.SIGNING, userId));
+        publishSignal(SignalType.AGREED, contractId, peerOf(contract, userId));
+        log.info("계약 상태 변경 contractId={} from={} to={}",
+                contractId, ContractStatus.NEGOTIATING, ContractStatus.SIGNING);
+        return new OfferAgreeResponse(ContractStatus.SIGNING, agreement.contractNo(), terms);
+    }
+
+    /**
+     * 차용증 문서번호. 합의에 실패하고 다시 누르면 document가 처음 만든 원문을 찾을 수 있게, 저장하지 않고도 늘 같은 값이 나와야 한다.
+     */
+    private static String contractNoOf(Contract contract) {
+        return "L-%s-%04d".formatted(
+                contract.getCreatedAt().atZone(KST).toLocalDate().format(DateTimeFormatter.BASIC_ISO_DATE),
+                contract.getId());
+    }
+
+    /**
      * API-CTR-19. 거절은 제안에 답할 차례일 때만 받고, 「모르는 사람이에요」와 「그만두기」는 두 사람 모두 서명을 마치기 전이면 언제든 받는다.
      *
      * @param version 거절일 때만 쓴다. 앱이 보지 못한 제안을 거절하지 않게 한다
@@ -139,7 +212,11 @@ public class NegotiationTransaction {
         Contract contract = lock(contractId);
         if (reason == EndReason.REJECTED) {
             requireNegotiating(contract, userId, version);
-            answer(requireOfferToRespond(contract, userId), OfferStatus.REJECTED);
+            NegotiationCalculator negotiation = readNegotiation(contract);
+            if (negotiation.myActionOf(userId) != MyAction.RESPOND_OFFER || isExpired(negotiation)) {
+                throw invalidState(contract);
+            }
+            answer(negotiation.latest(), OfferStatus.REJECTED);
         } else {
             requireParty(contract, userId);
             if (contract.getStatus() != ContractStatus.NEGOTIATING && contract.getStatus() != ContractStatus.SIGNING) {
@@ -150,14 +227,27 @@ public class NegotiationTransaction {
         return new ContractEndResponse(ContractStatus.ENDED, reason);
     }
 
-    /** 이 사람이 답할 차례인 제안 */
-    private Offer requireOfferToRespond(Contract contract, Long userId) {
-        NegotiationCalculator negotiation =
-                negotiationQueryService.read(contract, linkOf(contract).getConnectedAt());
-        if (negotiation.myActionOf(userId) != MyAction.RESPOND_OFFER || isExpired(negotiation)) {
+    /** 이 사람이 답할 차례이고 앱이 본 그 제안인지 */
+    private static Offer requireOfferToRespond(
+            Contract contract, NegotiationCalculator negotiation, Long userId, Long offerId) {
+        if (negotiation.myActionOf(userId) != MyAction.RESPOND_OFFER) {
             throw invalidState(contract);
         }
+        if (!negotiation.latest().getId().equals(offerId)) {
+            throw new BusinessException(ContractErrorCode.VERSION_CONFLICT);
+        }
         return negotiation.latest();
+    }
+
+    /** 제안할 때는 맞던 날짜도 답을 기다리는 24시간 사이에 될 수 있다. 협상은 그대로라 날짜를 고쳐 다시 제안할 수 있다 */
+    private static void requireFirstDueAhead(OfferTermsResponse terms) {
+        if (!terms.installments().getFirst().dueDate().isAfter(LocalDate.now(KST))) {
+            throw new BusinessException(ContractErrorCode.OFFER_DATE_PASSED);
+        }
+    }
+
+    private NegotiationCalculator readNegotiation(Contract contract) {
+        return negotiationQueryService.read(contract, linkOf(contract).getConnectedAt());
     }
 
     /** 당사자, 상태, version, 차례와 기한, 남은 횟수, 조건 순서로 본다. 이미 낡은 화면이면 조건이 틀렸다고 하지 않고 먼저 알린다 */

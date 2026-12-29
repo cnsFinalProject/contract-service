@@ -24,11 +24,18 @@ spring:
           default:
             connect-timeout: 1000
             read-timeout: 2000
+          # 차용증 PDF를 만들고 저장소에 올리는 시간까지 기다린다
+          document:
+            connect-timeout: 1000
+            read-timeout: 5000
 
 br:
   # user 내부 API 주소. 이름과 기본값은 gateway, trade와 같다
   user:
     base-url: ${USER_URL:http://user-service:8080}
+  # document 내부 API 주소. 이름과 기본값은 gateway와 같다
+  document:
+    base-url: ${DOCUMENT_URL:http://document-service:8080}
   change:
     # 원금과 회차 하나를 하루 안에 보낼 수 있게 하루 출금 한도까지로 막는다
     daily-transfer-limit: 10000000

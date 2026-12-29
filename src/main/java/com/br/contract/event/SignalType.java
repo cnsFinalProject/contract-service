@@ -27,6 +27,9 @@ public enum SignalType {
     /** RT-06 보낸 제안을 거둠 */
     OFFER_WITHDRAWN,
 
+    /** RT-07 조건에 합의해 서명 단계로 넘어감 */
+    AGREED,
+
     /** RT-07 협상이 끝남. 이유는 싣지 않는다 */
     ENDED
 }

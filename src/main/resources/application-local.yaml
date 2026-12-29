@@ -19,3 +19,5 @@ server:
 br:
   user:
     base-url: ${USER_URL:http://localhost:8089}
+  document:
+    base-url: ${DOCUMENT_URL:http://localhost:8086}

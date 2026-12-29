@@ -9,18 +9,25 @@ import com.br.common.error.ErrorCode;
 import com.br.common.event.EventPublisher;
 import com.br.contract.TestcontainersConfiguration;
 import com.br.contract.dto.ContractEndResponse;
+import com.br.contract.dto.OfferAgreeRequest;
+import com.br.contract.dto.OfferAgreeResponse;
 import com.br.contract.dto.OfferProposeRequest;
 import com.br.contract.dto.OfferProposeResponse;
 import com.br.contract.dto.OfferResponse;
+import com.br.contract.dto.OfferTermsResponse;
 import com.br.contract.dto.OfferWithdrawResponse;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.ContractStatus;
+import com.br.contract.entity.ContractVersion;
 import com.br.contract.entity.EndReason;
 import com.br.contract.entity.OfferStatus;
 import com.br.contract.entity.PartyRole;
+import com.br.contract.repository.ContractVersionRepository;
+import com.br.contract.service.NegotiationTransaction.Agreement;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +65,7 @@ class NegotiationTransactionTest {
     private static final long LENDER = 1L;
     private static final long BORROWER = 2L;
     private static final long STRANGER = 3L;
+    private static final String HASH = "a".repeat(64);
     private static final LocalDate DUE = LocalDate.now().plusYears(1).withDayOfMonth(28);
 
     @Autowired
@@ -67,6 +75,9 @@ class NegotiationTransactionTest {
     private NegotiationTransaction negotiationTransaction;
 
     @Autowired
+    private ContractVersionRepository versionRepository;
+
+    @Autowired
     private JdbcTemplate jdbc;
 
     @Autowired
@@ -74,7 +85,7 @@ class NegotiationTransactionTest {
 
     @AfterEach
     void 만든_행을_지운다() {
-        for (String table : new String[] {"tb_otbx_evt_t", "tb_ctrt_stts_hstry_l", "tb_prp_inst_d", "tb_ctrt_prp_d",
+        for (String table : new String[] {"tb_otbx_evt_t", "tb_ctrt_stts_hstry_l", "tb_ctrt_ver_d", "tb_prp_inst_d", "tb_ctrt_prp_d",
                 "tb_ctrt_m", "tb_ctpt_idnty_l", "tb_rmte_sign_dmnd_t", "tb_ctpt_lnkg_t"}) {
             jdbc.update("delete from " + table);
         }
@@ -147,6 +158,7 @@ class NegotiationTransactionTest {
 
         assertThat(contract(id)).containsEntry("stts_cd", "NEGOTIATING").containsEntry("ver", 7);
         assertThat(statuses(id)).hasSize(6).last().isEqualTo("PROPOSED");
+        checkAgree(id, BORROWER, (long) offers(id).getLast().get("sn"));
     }
 
     @Test
@@ -256,6 +268,149 @@ class NegotiationTransactionTest {
         assertThat(statuses(id)).containsExactly("WITHDRAWN");
     }
 
+    // 합의(API-CTR-18)
+
+    @Test
+    void 합의하면_조건과_문서번호와_버전이_한_번에_남고_서명_단계가_된다(CapturedOutput output) {
+        long id = negotiating();
+        long offerId = propose(id, BORROWER, 300_000, 3).offer().offerId();
+        var request = new OfferAgreeRequest(version(id), offerId);
+
+        Agreement agreement = negotiationTransaction.checkAgree(id, LENDER, request);
+        // 원문을 만들기 전에는 계약에 아무것도 남기지 않는다
+        assertThat(contract(id)).containsEntry("doc_no", null).containsEntry("inst_cnt", 1).containsEntry("ver", 2);
+        assertThat(agreement.contractNo()).matches("L-\\d{8}-\\d{4,}").endsWith("-%04d".formatted(id));
+        assertThat(negotiationTransaction.checkAgree(id, LENDER, request)).isEqualTo(agreement);
+
+        OfferAgreeResponse agreed = negotiationTransaction.agree(id, LENDER, request, agreement, HASH);
+
+        assertThat(agreed.status()).isEqualTo(ContractStatus.SIGNING);
+        assertThat(agreed.summary().amount()).isEqualTo(300_000);
+        assertThat(contract(id)).containsEntry("stts_cd", "SIGNING").containsEntry("ver", 3)
+                .containsEntry("doc_no", agreement.contractNo()).containsEntry("prn_amt", 300_000L)
+                .containsEntry("dudt_ymd", java.sql.Date.valueOf(DUE.plusMonths(2)))
+                .containsEntry("rpmt_type_cd", "INSTALLMENT").containsEntry("inst_cnt", 3);
+        assertThat(statuses(id)).containsExactly("ACCEPTED");
+        Map<String, Object> saved = jdbc.queryForMap("select * from tb_ctrt_ver_d");
+        assertThat(saved).containsEntry("ver_no", 1).containsEntry("chg_type_cd", "INITIAL")
+                .containsEntry("ver_doc_no", agreement.contractNo()).containsEntry("doc_hash", HASH)
+                .containsEntry("bss_prp_sn", offerId);
+        assertThat(versionRepository.findByContractIdAndVersion(id, 1).orElseThrow().getTerms().installments())
+                .hasSize(3).last().isEqualTo(new ContractVersion.Installment(3, DUE.plusMonths(2), 100_000));
+        assertThat((String) saved.get("cnd_cn")).contains("\"" + DUE + "\"");
+        assertThat((String) lastEvent().get("telgm_cn")).startsWith("{\"type\":\"AGREED\"")
+                .contains("\"version\":3,\"targetUserIds\":[2]");
+        assertThat(jdbc.queryForMap("select * from tb_ctrt_stts_hstry_l order by sn desc limit 1"))
+                .containsEntry("bfr_stts_cd", "NEGOTIATING").containsEntry("aftr_stts_cd", "SIGNING")
+                .containsEntry("actr_sn", LENDER);
+        assertThat(output).doesNotContain("300000").doesNotContain(HASH);
+    }
+
+    @Test
+    void 한_번에_갚는_합의와_서명_단계에서_그만두기() {
+        long id = agreed();
+        assertThat(contract(id)).containsEntry("rpmt_type_cd", "LUMP_SUM").containsEntry("inst_cnt", 1);
+
+        end(id, BORROWER, EndReason.QUIT);
+
+        assertThat(contract(id)).containsEntry("stts_cd", "ENDED").containsEntry("prn_amt", 100L);
+        assertThat(statuses(id)).containsExactly("ACCEPTED");
+        assertThat(count("tb_ctrt_ver_d")).isEqualTo(1);
+        assertEnded(id, "SIGNING", BORROWER, LENDER);
+    }
+
+    @Test
+    void 두_사람이_서명을_마치면_그만둘_수_없다() {
+        long id = agreed();
+        jdbc.update("update tb_ctrt_m set stts_cd = 'CONCLUDED', now_ver_no = 1 where sn = ?", id);
+
+        assertError(() -> end(id, BORROWER, EndReason.QUIT), CommonErrorCode.INVALID_STATE);
+        assertError(() -> end(id, LENDER, EndReason.PEER_DENIED), CommonErrorCode.INVALID_STATE);
+    }
+
+    @Test
+    void 답할_차례인_마지막_제안에만_합의할_수_있다() {
+        long id = negotiating();
+        assertError(() -> checkAgree(id, BORROWER, 1), CommonErrorCode.INVALID_STATE);
+        long first = propose(id, BORROWER, 100, 1).offer().offerId();
+
+        assertError(() -> checkAgree(id + 1000, LENDER, first, 2), ContractErrorCode.CONTRACT_NOT_FOUND);
+        assertError(() -> checkAgree(id, STRANGER, first), CommonErrorCode.NOT_PARTY);
+        assertError(() -> checkAgree(id, BORROWER, first), CommonErrorCode.INVALID_STATE);
+        assertError(() -> checkAgree(id, LENDER, first, 1), ContractErrorCode.VERSION_CONFLICT);
+        assertError(() -> checkAgree(id, LENDER, first + 1000), ContractErrorCode.VERSION_CONFLICT);
+
+        assertThat(contract(id)).containsEntry("stts_cd", "NEGOTIATING");
+    }
+
+    @Test
+    void 기한은_원문을_만들기_전에만_보고_만드는_동안_지나면_받는다() {
+        long id = negotiating();
+        long offerId = propose(id, BORROWER, 100, 1).offer().offerId();
+        var request = new OfferAgreeRequest(version(id), offerId);
+        Agreement agreement = negotiationTransaction.checkAgree(id, LENDER, request);
+        jdbc.update("update tb_ctrt_prp_d set crt_dt = date_sub(crt_dt, interval 24 hour)");
+
+        assertError(() -> negotiationTransaction.checkAgree(id, LENDER, request), CommonErrorCode.INVALID_STATE);
+        assertThat(negotiationTransaction.agree(id, LENDER, request, agreement, HASH).status())
+                .isEqualTo(ContractStatus.SIGNING);
+    }
+
+    @Test
+    void 첫_회차가_오늘이면_합의할_수_없고_날짜를_고쳐_역제안할_수_있다() {
+        long id = negotiating();
+        long offerId = propose(id, BORROWER, 200, 2).offer().offerId();
+        var request = new OfferAgreeRequest(version(id), offerId);
+        Agreement before = negotiationTransaction.checkAgree(id, LENDER, request);
+        LocalDate today = LocalDate.now(ZoneId.of("Asia/Seoul"));
+        jdbc.update("update tb_prp_inst_d set dudt_ymd = ? where prp_sn = ? and inst_no = 1", today, offerId);
+
+        assertError(() -> negotiationTransaction.checkAgree(id, LENDER, request), ContractErrorCode.OFFER_DATE_PASSED);
+        // 원문을 만드는 동안 자정이 지난 경우
+        var terms = new OfferTermsResponse(200, DUE,
+                List.of(new OfferTermsResponse.Installment(1, today, 100), new OfferTermsResponse.Installment(2, DUE, 100)));
+        var late = new Agreement(LENDER, BORROWER, before.contractNo(), terms);
+        assertError(() -> negotiationTransaction.agree(id, LENDER, request, late, HASH),
+                ContractErrorCode.OFFER_DATE_PASSED);
+
+        assertThat(contract(id)).containsEntry("stts_cd", "NEGOTIATING").containsEntry("doc_no", null)
+                .containsEntry("ver", request.version());
+        assertThat(statuses(id)).containsExactly("PROPOSED");
+        propose(id, LENDER, 200, 1);
+        assertThat(statuses(id)).containsExactly("COUNTERED", "PROPOSED");
+    }
+
+    @Test
+    void 원문을_만드는_동안_상대가_거두거나_끝내면_합의를_저장하지_않는다() {
+        long id = negotiating();
+        long offerId = propose(id, BORROWER, 100, 1).offer().offerId();
+        var request = new OfferAgreeRequest(version(id), offerId);
+        Agreement agreement = negotiationTransaction.checkAgree(id, LENDER, request);
+
+        withdraw(id, offerId, BORROWER);
+        assertError(() -> negotiationTransaction.agree(id, LENDER, request, agreement, HASH),
+                ContractErrorCode.VERSION_CONFLICT);
+        end(id, BORROWER, EndReason.QUIT);
+        assertError(() -> negotiationTransaction.agree(id, LENDER, request, agreement, HASH),
+                CommonErrorCode.INVALID_STATE);
+
+        assertThat(count("tb_ctrt_ver_d")).isZero();
+        assertThat(contract(id)).containsEntry("doc_no", null);
+    }
+
+    @Test
+    void 합의를_동시에_두_번_누르면_한_번만_저장된다() {
+        long id = negotiating();
+        long offerId = propose(id, BORROWER, 100, 1).offer().offerId();
+        var request = new OfferAgreeRequest(version(id), offerId);
+        Agreement agreement = negotiationTransaction.checkAgree(id, LENDER, request);
+
+        assertWaitsThenRejected(() -> negotiationTransaction.agree(id, LENDER, request, agreement, HASH),
+                () -> negotiationTransaction.agree(id, LENDER, request, agreement, HASH), CommonErrorCode.INVALID_STATE);
+
+        assertThat(count("tb_ctrt_ver_d")).isEqualTo(1);
+    }
+
     // 끝내기(API-CTR-19)
 
     @Test
@@ -328,6 +483,22 @@ class NegotiationTransactionTest {
         connectTransaction.openInvite(id, BORROWER);
         connectTransaction.acceptInvite(id, BORROWER, "device-2");
         return id;
+    }
+
+    /** 100원을 한 번에 갚기로 합의한 계약 */
+    private long agreed() {
+        long id = negotiating();
+        var request = new OfferAgreeRequest(2, propose(id, BORROWER, 100, 1).offer().offerId());
+        negotiationTransaction.agree(id, LENDER, request, negotiationTransaction.checkAgree(id, LENDER, request), HASH);
+        return id;
+    }
+
+    private void checkAgree(long id, long userId, long offerId) {
+        checkAgree(id, userId, offerId, version(id));
+    }
+
+    private void checkAgree(long id, long userId, long offerId, int version) {
+        negotiationTransaction.checkAgree(id, userId, new OfferAgreeRequest(version, offerId));
     }
 
     /** 빌리는 사람부터 번갈아 제안한다 */

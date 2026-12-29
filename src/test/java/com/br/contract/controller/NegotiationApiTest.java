@@ -3,14 +3,21 @@ package com.br.contract.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.BDDMockito.willReturn;
+import static org.mockito.BDDMockito.willThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.br.common.error.BusinessException;
+import com.br.common.error.CommonErrorCode;
 import com.br.common.web.GatewayHeaders;
 import com.br.contract.TestcontainersConfiguration;
+import com.br.contract.client.DocumentClient;
 import com.br.contract.client.UserClient;
+import com.br.contract.dto.OriginalDocumentResponse;
+import com.br.contract.dto.UserPhoneResponse;
 import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.entity.PartyRole;
 import com.br.contract.service.ConnectTransaction;
@@ -41,6 +48,7 @@ class NegotiationApiTest {
 
     private static final long LENDER = 1L;
     private static final long BORROWER = 2L;
+    private static final String HASH = "a".repeat(64);
     private static final LocalDate DUE = LocalDate.now().plusYears(1).withDayOfMonth(28);
 
     @Autowired
@@ -55,6 +63,9 @@ class NegotiationApiTest {
     @MockitoBean
     private UserClient userClient;
 
+    @MockitoBean
+    private DocumentClient documentClient;
+
     @BeforeEach
     void setUp() {
         given(userClient.getSummary(any())).willAnswer(call -> {
@@ -63,11 +74,16 @@ class NegotiationApiTest {
             return new UserSummaryResponse("가짜" + call.getArgument(0), LocalDate.of(1999, 3, 5),
                     "010-****-5678", "fake" + call.getArgument(0));
         });
+        given(userClient.getPhone(any())).willReturn(new UserPhoneResponse("01000005678"));
+        given(documentClient.createOriginal(any())).willAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return new OriginalDocumentResponse(HASH);
+        });
     }
 
     @AfterEach
     void 만든_행을_지운다() {
-        for (String table : new String[] {"tb_otbx_evt_t", "tb_ctrt_stts_hstry_l", "tb_prp_inst_d", "tb_ctrt_prp_d",
+        for (String table : new String[] {"tb_otbx_evt_t", "tb_ctrt_stts_hstry_l", "tb_ctrt_ver_d", "tb_prp_inst_d", "tb_ctrt_prp_d",
                 "tb_ctrt_m", "tb_ctpt_idnty_l", "tb_rmte_sign_dmnd_t", "tb_ctpt_lnkg_t"}) {
             jdbc.update("delete from " + table);
         }
@@ -240,6 +256,51 @@ class NegotiationApiTest {
                 .andExpect(jsonPath("$.code").value("NOT_PARTY"));
         read(LENDER, "/contracts/" + (id + 1000) + "/offers").andExpect(status().isNotFound());
         read(LENDER, "/contracts/" + id + "/offers").andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    @Test
+    void 합의하면_서명_단계가_되고_조건과_지문을_읽을_수_있다() throws Exception {
+        long id = negotiating();
+        int offerId = propose(BORROWER, id, 1, 100);
+
+        call(LENDER, id, "/agree", "{\"version\":2}").andExpect(status().isBadRequest());
+        String contractNo = JsonPath.read(
+                call(LENDER, id, "/agree", "{\"version\":2,\"offerId\":" + offerId + "}")
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.length()").value(3))
+                        .andExpect(jsonPath("$.status").value("SIGNING"))
+                        .andExpect(jsonPath("$.summary.amount").value(100))
+                        .andExpect(jsonPath("$.summary.dueDate").value(DUE.toString()))
+                        .andExpect(jsonPath("$.summary.installments.length()").value(1))
+                        .andReturn().getResponse().getContentAsString(), "$.contractNo");
+
+        read(BORROWER, "/contracts/" + id)
+                .andExpect(jsonPath("$.status").value("SIGNING"))
+                .andExpect(jsonPath("$.contractNo").value(contractNo))
+                .andExpect(jsonPath("$.latestOffer.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.latestOffer.terms.amount").value(100))
+                .andExpect(jsonPath("$.turnRole").isEmpty())
+                .andExpect(jsonPath("$.turnExpiresAt").isEmpty());
+        read(BORROWER, "/contracts/" + id + "/offers").andExpect(jsonPath("$.finalTerms.amount").value(100));
+        read(BORROWER, "/me/contracts?scope=ACTIVE").andExpect(jsonPath("$.items[0].amount").value(100));
+        mockMvc.perform(get("/internal/contracts/" + id + "/parties").param("userId", "" + LENDER)
+                        .header("X-Service-Token", "test-service-token"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.docHash").value(HASH));
+    }
+
+    @Test
+    void document가_멈추면_503이고_협상은_그대로라_다시_합의할_수_있다() throws Exception {
+        long id = negotiating();
+        String agree = "{\"version\":2,\"offerId\":" + propose(BORROWER, id, 1, 100) + "}";
+        willThrow(new BusinessException(CommonErrorCode.UPSTREAM_UNAVAILABLE)).given(documentClient).createOriginal(any());
+
+        call(LENDER, id, "/agree", agree).andExpect(status().isServiceUnavailable());
+        read(LENDER, "/contracts/" + id)
+                .andExpect(jsonPath("$.status").value("NEGOTIATING")).andExpect(jsonPath("$.contractNo").isEmpty())
+                .andExpect(jsonPath("$.version").value(2)).andExpect(jsonPath("$.myAction").value("RESPOND_OFFER"));
+
+        willReturn(new OriginalDocumentResponse(HASH)).given(documentClient).createOriginal(any());
+        call(LENDER, id, "/agree", agree).andExpect(status().isOk());
     }
 
     private int propose(long userId, long id, int version, long amount) throws Exception {

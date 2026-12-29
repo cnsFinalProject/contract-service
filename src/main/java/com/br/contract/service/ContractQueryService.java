@@ -16,6 +16,7 @@ import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.ContractStatusHistory;
+import com.br.contract.entity.ContractVersion;
 import com.br.contract.entity.EndReason;
 import com.br.contract.entity.Invite;
 import com.br.contract.entity.Offer;
@@ -24,6 +25,7 @@ import com.br.contract.entity.PeerLink;
 import com.br.contract.repository.ClosedContract;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
+import com.br.contract.repository.ContractVersionRepository;
 import com.br.contract.repository.InviteRepository;
 import com.br.contract.repository.PeerLinkRepository;
 import java.time.Duration;
@@ -59,6 +61,7 @@ public class ContractQueryService {
     private final PeerLinkRepository peerLinkRepository;
     private final ContractStatusHistoryRepository historyRepository;
     private final InviteRepository inviteRepository;
+    private final ContractVersionRepository versionRepository;
     private final NegotiationQueryService negotiationQueryService;
 
     /** API-CTR-01 */
@@ -236,11 +239,15 @@ public class ContractQueryService {
                 .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
         PartyRole role = contract.roleOf(userId);
         if (role == null) {
-            return new ContractPartyResponse(false, null, null, false);
+            return new ContractPartyResponse(false, null, null, false, null);
         }
         ContractStatus status = contract.getStatus();
         boolean disbursed = status == ContractStatus.REPAYING || status == ContractStatus.COMPLETED;
-        return new ContractPartyResponse(true, role, status, disbursed);
+        String docHash = status == ContractStatus.SIGNING
+                ? versionRepository.findByContractIdAndVersion(contractId, ContractVersion.INITIAL_VERSION)
+                        .orElseThrow().getDocHash()
+                : null;
+        return new ContractPartyResponse(true, role, status, disbursed, docHash);
     }
 
     /** INT-CTR-01. 홈 목록(API-CTR-01 scope=ACTIVE)과 같은 상태 범위를 개수 제한 없이 준다 */

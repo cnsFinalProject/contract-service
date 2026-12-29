@@ -18,12 +18,14 @@ import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.ContractStatusHistory;
+import com.br.contract.entity.ContractVersion;
 import com.br.contract.entity.EndReason;
 import com.br.contract.entity.Invite;
 import com.br.contract.entity.PartyRole;
 import com.br.contract.entity.PeerLink;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
+import com.br.contract.repository.ContractVersionRepository;
 import com.br.contract.repository.InviteRepository;
 import com.br.contract.repository.OfferInstallmentRepository;
 import com.br.contract.repository.OfferRepository;
@@ -66,6 +68,9 @@ class ContractQueryServiceTest {
     private InviteRepository inviteRepository;
 
     @Mock
+    private ContractVersionRepository versionRepository;
+
+    @Mock
     private OfferRepository offerRepository;
 
     @Mock
@@ -81,6 +86,7 @@ class ContractQueryServiceTest {
     @BeforeEach
     void setUp() {
         service = new ContractQueryService(contractRepository, peerLinkRepository, historyRepository, inviteRepository,
+                versionRepository,
                 new NegotiationQueryService(contractRepository, offerRepository, installmentRepository));
         contract = entity(Contract.class);
         set(contract, "id", CONTRACT_ID);
@@ -296,9 +302,9 @@ class ContractQueryServiceTest {
     @Test
     void 당사자_확인은_두_당사자에게_각자의_역할을_준다() {
         assertThat(service.getParty(CONTRACT_ID, LENDER))
-                .isEqualTo(new ContractPartyResponse(true, PartyRole.LENDER, ContractStatus.WAITING_PEER, false));
+                .isEqualTo(new ContractPartyResponse(true, PartyRole.LENDER, ContractStatus.WAITING_PEER, false, null));
         assertThat(service.getParty(CONTRACT_ID, BORROWER))
-                .isEqualTo(new ContractPartyResponse(true, PartyRole.BORROWER, ContractStatus.WAITING_PEER, false));
+                .isEqualTo(new ContractPartyResponse(true, PartyRole.BORROWER, ContractStatus.WAITING_PEER, false, null));
     }
 
     @Test
@@ -306,7 +312,7 @@ class ContractQueryServiceTest {
         set(contract, "status", ContractStatus.REPAYING);
 
         assertThat(service.getParty(CONTRACT_ID, 3L))
-                .isEqualTo(new ContractPartyResponse(false, null, null, false));
+                .isEqualTo(new ContractPartyResponse(false, null, null, false, null));
     }
 
     @ParameterizedTest
@@ -321,11 +327,16 @@ class ContractQueryServiceTest {
     @EnumSource(value = ContractStatus.class, names = {"REPAYING", "COMPLETED"}, mode = EnumSource.Mode.EXCLUDE)
     void 보내는_중을_포함한_나머지_상태는_송금이_끝나지_않은_것이다(ContractStatus status) {
         set(contract, "status", status);
+        ContractVersion version = entity(ContractVersion.class);
+        set(version, "docHash", "a".repeat(64));
+        lenient().when(versionRepository.findByContractIdAndVersion(CONTRACT_ID, 1)).thenReturn(Optional.of(version));
 
         var party = service.getParty(CONTRACT_ID, LENDER);
 
         assertThat(party.status()).isEqualTo(status);
         assertThat(party.disbursed()).isFalse();
+        // 서명할 지문은 서명 단계에서만 준다
+        assertThat(party.docHash()).isEqualTo(status == ContractStatus.SIGNING ? "a".repeat(64) : null);
     }
 
     @Test

@@ -4,6 +4,8 @@ import com.br.common.auth.AuthUser;
 import com.br.common.auth.CurrentUser;
 import com.br.contract.dto.ContractEndRequest;
 import com.br.contract.dto.ContractEndResponse;
+import com.br.contract.dto.OfferAgreeRequest;
+import com.br.contract.dto.OfferAgreeResponse;
 import com.br.contract.dto.OfferListResponse;
 import com.br.contract.dto.OfferProposeRequest;
 import com.br.contract.dto.OfferProposeResponse;
@@ -52,6 +54,14 @@ public class NegotiationController {
     @GetMapping("/offers")
     public OfferListResponse getOffers(@CurrentUser AuthUser user, @PathVariable Long contractId) {
         return negotiationQueryService.getOffers(contractId, user.userId());
+    }
+
+    @Operation(summary = "API-CTR-18 / F-CTR-14, F-CTR-17 조건 합의",
+            description = "차용증 원문을 만들고 서명 단계로 넘긴다")
+    @PostMapping("/agree")
+    public OfferAgreeResponse agree(@CurrentUser AuthUser user, @PathVariable Long contractId,
+                                    @Valid @RequestBody OfferAgreeRequest request) {
+        return negotiationService.agree(contractId, user.userId(), request);
     }
 
     @Operation(summary = "API-CTR-19 / F-CTR-12, F-CTR-14, F-CTR-16 협상 종료")

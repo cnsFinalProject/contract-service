@@ -3,8 +3,10 @@ package com.br.contract.repository;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.EndReason;
+import com.br.contract.entity.RepaymentType;
 import jakarta.persistence.LockModeType;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -130,6 +132,18 @@ public interface ContractRepository extends JpaRepository<Contract, Long> {
             where c.id = :contractId and c.status = NEGOTIATING
             """)
     int increaseVersion(Long contractId, String actor);
+
+    /** 조건에 합의함. 문서번호와 조건이 하나라도 비면 CHECK 제약에 걸리므로 상태와 한 번에 채운다 */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Contract c
+            set c.status = SIGNING, c.contractNo = :contractNo, c.amount = :amount, c.dueDate = :dueDate,
+                c.repaymentType = :repaymentType, c.installmentCount = :installmentCount,
+                c.version = c.version + 1, c.updatedBy = :actor
+            where c.id = :contractId and c.status = NEGOTIATING
+            """)
+    int agree(Long contractId, String contractNo, long amount, LocalDate dueDate,
+              RepaymentType repaymentType, int installmentCount, String actor);
 
     /** 서명을 마치기 전에 협상이 끝남. 끝난 시각은 상태 이력에 남는다 */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
