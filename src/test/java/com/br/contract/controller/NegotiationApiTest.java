@@ -6,7 +6,6 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.willReturn;
 import static org.mockito.BDDMockito.willThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -22,14 +21,18 @@ import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.entity.PartyRole;
 import com.br.contract.service.ConnectTransaction;
 import com.jayway.jsonpath.JsonPath;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -37,6 +40,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 협상 주소, 요청 검사, 응답 필드 이름을 실제 저장까지 이어서 본다. 다른 서비스만 대역이다. */
@@ -44,6 +48,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 // 시험용 신호가 로컬 브로커로 나가지 않게 outbox 발행을 미룬다
 @SpringBootTest(properties = {"SERVICE_TOKEN=test-service-token", "br.outbox.relay-delay-ms=3600000"})
 @AutoConfigureMockMvc
+@ExtendWith(OutputCaptureExtension.class)
 class NegotiationApiTest {
 
     private static final long LENDER = 1L;
@@ -84,7 +89,8 @@ class NegotiationApiTest {
     @AfterEach
     void 만든_행을_지운다() {
         for (String table : new String[] {"tb_otbx_evt_t", "tb_ctrt_stts_hstry_l", "tb_ctrt_ver_d", "tb_prp_inst_d", "tb_ctrt_prp_d",
-                "tb_ctrt_m", "tb_ctpt_idnty_l", "tb_rmte_sign_dmnd_t", "tb_ctpt_lnkg_t"}) {
+                "tb_ctrt_m", "tb_ftf_rcd_l", "tb_qrcd_issu_l", "tb_ctpt_idnty_l", "tb_rmte_sign_dmnd_t",
+                "tb_ctpt_lnkg_t"}) {
             jdbc.update("delete from " + table);
         }
     }
@@ -303,6 +309,43 @@ class NegotiationApiTest {
         call(LENDER, id, "/agree", agree).andExpect(status().isOk());
     }
 
+    /** 앱처럼 version과 offerId를 상세에서 읽어 가며 연결부터 합의까지 간다 */
+    @Test
+    void QR로_만나_역제안과_거두기를_거쳐_합의한다(CapturedOutput output) throws Exception {
+        String joined = body(post(LENDER, "/join", "{\"method\":\"QR\",\"myRole\":\"LENDER\"}"));
+        long id = JsonPath.<Integer>read(joined, "$.contractId");
+        post(BORROWER, "/join/" + JsonPath.read(joined, "$.token"), "").andExpect(status().isOk());
+        post(BORROWER, "/contracts/" + id + "/confirm", "{\"answer\":\"YES\"}").andExpect(status().isOk());
+        post(LENDER, "/contracts/" + id + "/approve", "{\"answer\":\"YES\"}").andExpect(status().isOk());
+
+        propose(BORROWER, id, detail(BORROWER, id, "$.version"), 300);
+        propose(LENDER, id, detail(LENDER, id, "$.version"), 200);
+        call(LENDER, id, "/offers/" + detail(LENDER, id, "$.latestOffer.offerId") + "/withdraw",
+                "{\"version\":" + detail(LENDER, id, "$.version") + "}").andExpect(status().isOk());
+        propose(LENDER, id, detail(LENDER, id, "$.version"), 250);
+        call(BORROWER, id, "/agree", "{\"version\":" + detail(BORROWER, id, "$.version") + ",\"offerId\":"
+                + detail(BORROWER, id, "$.latestOffer.offerId") + "}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.summary.amount").value(250));
+
+        read(BORROWER, "/contracts/" + id + "/offers")
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items[0].status").value("COUNTERED"))
+                .andExpect(jsonPath("$.items[1].status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.items[1].round").value(2));
+        assertThat(jdbc.queryForList("select telgm_cn from tb_otbx_evt_t order by sn", String.class))
+                .extracting(signal -> JsonPath.<String>read(signal, "$.type"))
+                .endsWith("OFFER_SENT", "OFFER_SENT", "OFFER_WITHDRAWN", "OFFER_SENT", "AGREED");
+        assertThat(output).doesNotContain("가짜1").doesNotContain("0000-5678").doesNotContain("01000005678");
+    }
+
+    private int detail(long userId, long id, String path) throws Exception {
+        return JsonPath.read(body(read(userId, "/contracts/" + id)), path);
+    }
+
+    private static String body(ResultActions result) throws Exception {
+        return result.andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+    }
+
     private int propose(long userId, long id, int version, long amount) throws Exception {
         return JsonPath.read(call(userId, id, "/offers", offer(version, amount, null))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.offer.offerId");
@@ -328,8 +371,13 @@ class NegotiationApiTest {
     }
 
     private ResultActions call(long userId, long contractId, String path, String body) throws Exception {
-        return mockMvc.perform(post("/api/v1/contracts/" + contractId + path)
+        return post(userId, "/contracts/" + contractId + path, body);
+    }
+
+    private ResultActions post(long userId, String path, String body) throws Exception {
+        return mockMvc.perform(MockMvcRequestBuilders.post("/api/v1" + path)
                 .header(GatewayHeaders.USER_ID, userId).header(GatewayHeaders.USER_ROLE, "USER")
+                .header(GatewayHeaders.DEVICE_ID, "device-" + userId)
                 .contentType(MediaType.APPLICATION_JSON).content(body));
     }
 }

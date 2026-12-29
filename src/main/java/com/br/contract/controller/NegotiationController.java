@@ -56,7 +56,7 @@ public class NegotiationController {
         return negotiationQueryService.getOffers(contractId, user.userId());
     }
 
-    @Operation(summary = "API-CTR-18 / F-CTR-14, F-CTR-17 조건 합의",
+    @Operation(summary = "API-CTR-18 / F-CTR-12, F-CTR-17 조건 합의",
             description = "차용증 원문을 만들고 서명 단계로 넘긴다")
     @PostMapping("/agree")
     public OfferAgreeResponse agree(@CurrentUser AuthUser user, @PathVariable Long contractId,
