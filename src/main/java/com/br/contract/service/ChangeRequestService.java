@@ -137,8 +137,8 @@ public class ChangeRequestService {
         }
         if (!datesIncreaseFromToday(schedule)) {
             errors.add(scheduleInvalid("갚는 날은 오늘부터이고 회차 순서대로 늦어져야 해요."));
-        } else if (request.type() == ChangeType.POSTPONE && pullsForward(schedule, current.items())) {
-            errors.add(scheduleInvalid("날짜를 미룰 때는 원래 갚는 날보다 빨라질 수 없어요."));
+        } else if (pullsForward(schedule, current.items())) {
+            errors.add(scheduleInvalid("원래 갚는 날보다 빨라질 수 없어요."));
         }
         if (history.stream().filter(r -> r.getStatus() == ChangeStatus.REJECTED).reduce((a, b) -> b)
                 .filter(rejected -> rejected.getSchedule().equals(schedule)).isPresent()) {
@@ -147,30 +147,38 @@ public class ChangeRequestService {
         return errors;
     }
 
-    /** 남은 회차를 그대로 담았는지. 나누기에서 빠져도 되는 번호는 이번에 처음 나눈 회차(2 → 2-1, 2-2)뿐이다. */
+    /** 남은 회차를 그대로 담았는지. 나누기에서 빠진 회차는 그 이름 뒤에 -1, -2를 붙여 둘 이상으로 나뉘어 있어야 한다. */
     private boolean coversRemaining(ChangeType type, List<ScheduleItem> schedule,
             List<RemainingInstallmentsResponse.Item> remaining) {
-        Set<String> before = remaining.stream().map(RemainingInstallmentsResponse.Item::label)
-                .collect(Collectors.toSet());
         Set<String> after = schedule.stream().map(ScheduleItem::label).collect(Collectors.toSet());
-        if (after.size() != schedule.size()) {
-            return false;
+        Set<String> expected = new HashSet<>();
+        for (RemainingInstallmentsResponse.Item item : remaining) {
+            String label = item.label();
+            if (type == ChangeType.POSTPONE || after.contains(label)) {
+                expected.add(label);
+                continue;
+            }
+            long parts = after.stream().filter(part -> isPartOf(part, label)).count();
+            if (parts < 2) {
+                return false;
+            }
+            for (int no = 1; no <= parts; no++) {
+                expected.add(label + "-" + no);
+            }
         }
-        if (type == ChangeType.POSTPONE) {
-            return after.equals(before);
-        }
-        return baseNos(after).equals(baseNos(before))
-                && before.stream().allMatch(label -> after.contains(label) || !label.contains("-"));
+        return after.size() == schedule.size() && after.equals(expected);
     }
 
-    private Set<String> baseNos(Set<String> labels) {
-        return labels.stream().map(label -> label.split("-", 2)[0]).collect(Collectors.toSet());
+    /** label이 origin을 바로 나눈 조각인지. 2-1-1은 2-1의 조각이고 2의 조각은 아니다. */
+    private boolean isPartOf(String label, String origin) {
+        return label.startsWith(origin + "-") && label.lastIndexOf('-') == origin.length();
     }
 
     private boolean pullsForward(List<ScheduleItem> schedule,
             List<RemainingInstallmentsResponse.Item> remaining) {
         return remaining.stream().anyMatch(before -> schedule.stream()
-                .anyMatch(after -> after.label().equals(before.label()) && after.dueDate().isBefore(before.dueDate())));
+                .anyMatch(after -> (after.label().equals(before.label()) || isPartOf(after.label(), before.label()))
+                        && after.dueDate().isBefore(before.dueDate())));
     }
 
     private boolean datesIncreaseFromToday(List<ScheduleItem> schedule) {
@@ -191,7 +199,10 @@ public class ChangeRequestService {
                 (int) agreed.stream().filter(r -> r.getType() == ChangeType.SPLIT).count(), SPLITS_MAX);
     }
 
-    /** 거절 · 철회 뒤에는 요청했던 쪽이 다시 보낼 때만 그 변경이 이어진다(API-CTR-29). 상대가 보내면 새 변경이다. */
+    /**
+     * 거절 · 철회 뒤에는 요청했던 쪽이 다시 보낼 때만 그 변경이 이어진다(API-CTR-29). 상대가 보내면 새 변경이다.
+     * 마지막 요청까지 거절 · 철회됐으면 그 변경은 끝났고, 다음 요청은 새 변경의 첫 요청이다(F-CTR-26).
+     */
     private int requestsInCurrent(Contract contract, List<ChangeRequest> history) {
         if (history.isEmpty()) {
             return 0;
@@ -200,7 +211,7 @@ public class ChangeRequestService {
         return switch (last.getStatus()) {
             case PENDING, ACCEPTED -> last.getRequestNo();
             case REJECTED, WITHDRAWN -> last.getRequesterId().equals(contract.getBorrowerId())
-                    ? last.getRequestNo() : 0;
+                    && last.getRequestNo() < REQUESTS_MAX ? last.getRequestNo() : 0;
             case APPLIED, EXPIRED -> 0;
         };
     }

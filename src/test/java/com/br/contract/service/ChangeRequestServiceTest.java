@@ -65,11 +65,18 @@ class ChangeRequestServiceTest {
     }
 
     @Test
-    void 이미_나눈_회차도_다시_나눌_수_있다() {
+    void 나눈_회차를_다시_나누면_그_이름_뒤에_번호를_붙인다() {
         when(trade.getRemainingInstallments(CONTRACT)).thenReturn(remaining(300_000, null, "2-1", "2-2"));
 
-        assertThat(validate(ChangeType.SPLIT, item("2-1", 1, 100_000), item("2-2", 2, 100_000),
-                item("2-3", 3, 100_000)).valid()).isTrue();
+        assertThat(validate(ChangeType.SPLIT, item("2-1-1", 1, 100_000), item("2-1-2", 2, 100_000),
+                item("2-2", 3, 100_000)).valid()).isTrue();
+        // 어느 회차를 나눴는지 알 수 없는 이름
+        assertInvalidSchedule(ChangeType.SPLIT, item("2-1", 1, 100_000), item("2-2", 2, 100_000),
+                item("2-3", 3, 100_000));
+        // 하나로는 나눈 게 아니고, 번호는 1부터 이어져야 한다
+        assertInvalidSchedule(ChangeType.SPLIT, item("2-1-1", 1, 100_000), item("2-2", 2, 200_000));
+        assertInvalidSchedule(ChangeType.SPLIT, item("2-1-1", 1, 100_000), item("2-1-3", 2, 100_000),
+                item("2-2", 3, 100_000));
     }
 
     @Test
@@ -81,6 +88,21 @@ class ChangeRequestServiceTest {
         assertInvalidSchedule(ChangeType.POSTPONE, item("2", 9, 100_000), item("3", 30, 200_000));
         // 한 회차만 미루고 나머지는 그대로 두는 건 된다
         assertThat(validate(ChangeType.POSTPONE, item("2", 10, 100_000), item("3", 40, 200_000)).valid()).isTrue();
+    }
+
+    @Test
+    void 나누기도_나누기_전_회차의_갚는_날보다_빨라지면_막는다() {
+        when(trade.getRemainingInstallments(CONTRACT)).thenReturn(new RemainingInstallmentsResponse(300_000,
+                List.of(new RemainingInstallmentsResponse.Item("2-1", TODAY.plusDays(10)),
+                        new RemainingInstallmentsResponse.Item("3", TODAY.plusDays(30))), null));
+
+        assertInvalidSchedule(ChangeType.SPLIT, item("2-1-1", 9, 50_000), item("2-1-2", 20, 50_000),
+                item("3", 30, 200_000));
+        // 나누지 않은 3회차만 앞당김
+        assertInvalidSchedule(ChangeType.SPLIT, item("2-1-1", 10, 50_000), item("2-1-2", 20, 50_000),
+                item("3", 29, 200_000));
+        assertThat(validate(ChangeType.SPLIT, item("2-1-1", 10, 50_000), item("2-1-2", 20, 50_000),
+                item("3", 30, 200_000)).valid()).isTrue();
     }
 
     @Test
@@ -109,6 +131,9 @@ class ChangeRequestServiceTest {
 
         history(request(1, 1, ChangeType.POSTPONE, BORROWER, ChangeStatus.ACCEPTED));
         assertThat(codes(postpone())).containsExactly("CHANGE_ALREADY_OPEN");
+
+        history(request(1, 3, ChangeType.POSTPONE, BORROWER, ChangeStatus.PENDING));
+        assertThat(codes(postpone())).containsExactly("CHANGE_ALREADY_OPEN", "REQUEST_LIMIT_EXCEEDED");
     }
 
     @Test
@@ -123,13 +148,19 @@ class ChangeRequestServiceTest {
     }
 
     @Test
-    void 한_변경에서_세_번_요청했으면_막고_상대가_보냈던_변경이면_새로_센다() {
+    void 세_번째_요청까지_거절되거나_거둬지면_끝난_변경으로_보고_새로_센다() {
         history(request(1, 1, ChangeType.POSTPONE, BORROWER, ChangeStatus.REJECTED),
                 request(1, 2, ChangeType.POSTPONE, BORROWER, ChangeStatus.WITHDRAWN),
                 request(1, 3, ChangeType.POSTPONE, BORROWER, ChangeStatus.REJECTED));
-        assertThat(codes(postpone())).containsExactly("REQUEST_LIMIT_EXCEEDED");
+        assertThat(validate(ChangeType.POSTPONE, item("2", 8, 100_000), item("3", 31, 200_000)).valid()).isTrue();
 
-        history(request(1, 3, ChangeType.POSTPONE, LENDER, ChangeStatus.REJECTED));
+        history(request(1, 3, ChangeType.POSTPONE, BORROWER, ChangeStatus.WITHDRAWN));
+        assertThat(validate(ChangeType.POSTPONE, item("2", 8, 100_000), item("3", 31, 200_000)).valid()).isTrue();
+    }
+
+    @Test
+    void 상대가_보냈던_변경이면_새로_센다() {
+        history(request(1, 2, ChangeType.POSTPONE, LENDER, ChangeStatus.REJECTED));
         assertThat(validate(ChangeType.POSTPONE, item("2", 8, 100_000), item("3", 31, 200_000)).valid()).isTrue();
     }
 
