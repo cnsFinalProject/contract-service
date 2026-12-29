@@ -13,6 +13,7 @@ import com.br.contract.client.UserClient;
 import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.entity.PartyRole;
 import com.br.contract.service.ConnectTransaction;
+import com.jayway.jsonpath.JsonPath;
 import java.time.LocalDate;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -120,6 +121,43 @@ class NegotiationApiTest {
 
         call(BORROWER, id, "/offers", body)
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+    }
+
+    @Test
+    void 거두면_거둔_제안을_준다() throws Exception {
+        long id = negotiating();
+        String sent = call(BORROWER, id, "/offers", offer(1, 100, null)).andReturn().getResponse().getContentAsString();
+        int offerId = JsonPath.read(sent, "$.offer.offerId");
+
+        call(BORROWER, id, "/offers/" + offerId + "/withdraw", "{}").andExpect(status().isBadRequest());
+        call(BORROWER, id, "/offers/" + offerId + "/withdraw", "{\"version\":2}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$.offer.offerId").value(offerId))
+                .andExpect(jsonPath("$.offer.status").value("WITHDRAWN"))
+                .andExpect(jsonPath("$.offer.respondedAt").isNotEmpty());
+    }
+
+    @Test
+    void 끝내면_상태와_이유를_준다() throws Exception {
+        long id = negotiating();
+
+        call(LENDER, id, "/end", "{\"reason\":\"QUIT\"}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$.status").value("ENDED"))
+                .andExpect(jsonPath("$.endReason").value("QUIT"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"reason\":\"SAFETY_STOP\"}", "{\"reason\":\"EXPIRED\"}",
+            "{\"reason\":\"NOPE\"}", "{\"reason\":\"REJECTED\"}"})
+    void 앱이_보낼_수_없는_이유이거나_거절에_version이_없으면_400이다(String body) throws Exception {
+        long id = negotiating();
+
+        call(LENDER, id, "/end", body)
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+        assertThat(jdbc.queryForObject("select stts_cd from tb_ctrt_m", String.class)).isEqualTo("NEGOTIATING");
     }
 
     private long negotiating() {

@@ -22,5 +22,11 @@ public enum SignalType {
     CONNECT_CANCELLED,
 
     /** RT-06 조건을 제안하거나 역제안함 */
-    OFFER_SENT
+    OFFER_SENT,
+
+    /** RT-06 보낸 제안을 거둠 */
+    OFFER_WITHDRAWN,
+
+    /** RT-07 협상이 끝남. 이유는 싣지 않는다 */
+    ENDED
 }

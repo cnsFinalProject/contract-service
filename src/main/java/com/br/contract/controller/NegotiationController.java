@@ -2,8 +2,12 @@ package com.br.contract.controller;
 
 import com.br.common.auth.AuthUser;
 import com.br.common.auth.CurrentUser;
+import com.br.contract.dto.ContractEndRequest;
+import com.br.contract.dto.ContractEndResponse;
 import com.br.contract.dto.OfferProposeRequest;
 import com.br.contract.dto.OfferProposeResponse;
+import com.br.contract.dto.OfferWithdrawRequest;
+import com.br.contract.dto.OfferWithdrawResponse;
 import com.br.contract.service.NegotiationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -31,5 +35,19 @@ public class NegotiationController {
     public OfferProposeResponse propose(@CurrentUser AuthUser user, @PathVariable Long contractId,
                                         @Valid @RequestBody OfferProposeRequest request) {
         return negotiationService.propose(contractId, user.userId(), request);
+    }
+
+    @Operation(summary = "API-CTR-16 / F-CTR-12, F-CTR-13 제안 철회")
+    @PostMapping("/offers/{offerId}/withdraw")
+    public OfferWithdrawResponse withdraw(@CurrentUser AuthUser user, @PathVariable Long contractId,
+                                          @PathVariable Long offerId, @Valid @RequestBody OfferWithdrawRequest request) {
+        return negotiationService.withdraw(contractId, offerId, user.userId(), request);
+    }
+
+    @Operation(summary = "API-CTR-19 / F-CTR-12, F-CTR-14, F-CTR-16 협상 종료")
+    @PostMapping("/end")
+    public ContractEndResponse end(@CurrentUser AuthUser user, @PathVariable Long contractId,
+                                   @Valid @RequestBody ContractEndRequest request) {
+        return negotiationService.end(contractId, user.userId(), request);
     }
 }

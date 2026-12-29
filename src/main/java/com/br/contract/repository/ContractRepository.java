@@ -131,6 +131,15 @@ public interface ContractRepository extends JpaRepository<Contract, Long> {
             """)
     int increaseVersion(Long contractId, String actor);
 
+    /** 서명을 마치기 전에 협상이 끝남. 끝난 시각은 상태 이력에 남는다 */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            update Contract c
+            set c.status = ENDED, c.endReason = :endReason, c.version = c.version + 1, c.updatedBy = :actor
+            where c.id = :contractId and c.status = :from
+            """)
+    int end(Long contractId, ContractStatus from, EndReason endReason, String actor);
+
     /**
      * 연결 거절과 취소.
      *

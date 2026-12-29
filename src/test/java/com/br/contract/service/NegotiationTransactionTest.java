@@ -8,10 +8,14 @@ import com.br.common.error.CommonErrorCode;
 import com.br.common.error.ErrorCode;
 import com.br.common.event.EventPublisher;
 import com.br.contract.TestcontainersConfiguration;
+import com.br.contract.dto.ContractEndResponse;
 import com.br.contract.dto.OfferProposeRequest;
 import com.br.contract.dto.OfferProposeResponse;
 import com.br.contract.dto.OfferResponse;
+import com.br.contract.dto.OfferWithdrawResponse;
 import com.br.contract.entity.ConnectMethod;
+import com.br.contract.entity.ContractStatus;
+import com.br.contract.entity.EndReason;
 import com.br.contract.entity.OfferStatus;
 import com.br.contract.entity.PartyRole;
 import java.time.Duration;
@@ -29,6 +33,8 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
@@ -179,6 +185,141 @@ class NegotiationTransactionTest {
         assertThat(statuses(id)).containsExactly("PROPOSED");
     }
 
+    // 거두기(API-CTR-16)
+
+    @Test
+    void 거두면_차례가_돌아오고_역제안_수는_줄지_않는다() {
+        long id = negotiating();
+        propose(id, BORROWER, 100, 1);
+        long counterId = propose(id, LENDER, 200, 1).offer().offerId();
+
+        OfferResponse withdrawn = withdraw(id, counterId, LENDER).offer();
+
+        assertThat(withdrawn.status()).isEqualTo(OfferStatus.WITHDRAWN);
+        assertThat(withdrawn.terms().amount()).isEqualTo(200);
+        assertThat(withdrawn.respondedAt()).isNotNull();
+        assertThat(statuses(id)).containsExactly("COUNTERED", "WITHDRAWN");
+        assertThat(contract(id)).containsEntry("stts_cd", "NEGOTIATING").containsEntry("ver", 4);
+        assertThat((String) lastEvent().get("telgm_cn")).startsWith("{\"type\":\"OFFER_WITHDRAWN\"")
+                .contains("\"version\":4,\"targetUserIds\":[2]");
+
+        OfferProposeResponse again = propose(id, LENDER, 300, 1);
+        assertThat(again.offer().round()).isEqualTo(2);
+        assertThat(again.offer().changedFields()).containsExactly("amount", "installments[0].amount");
+        assertThat(again.counterRemaining()).isEqualTo(4);
+    }
+
+    @Test
+    void 한_사람이_3번까지만_거둘_수_있고_4번째_제안은_그대로_남는다() {
+        long id = negotiating();
+        for (int i = 0; i < 3; i++) {
+            withdraw(id, propose(id, BORROWER, 100, 1).offer().offerId(), BORROWER);
+        }
+        long fourth = propose(id, BORROWER, 100, 1).offer().offerId();
+        int version = version(id);
+
+        assertError(() -> withdraw(id, fourth, BORROWER), ContractErrorCode.WITHDRAW_LIMIT_EXCEEDED);
+        assertThat(statuses(id)).last().isEqualTo("PROPOSED");
+        assertThat(version(id)).isEqualTo(version);
+
+        // 상대의 횟수는 따로 센다
+        withdraw(id, propose(id, LENDER, 200, 1).offer().offerId(), LENDER);
+    }
+
+    @Test
+    void 이미_답했거나_내_제안이_아니면_거둘_수_없다() {
+        long id = negotiating();
+        long first = propose(id, BORROWER, 100, 1).offer().offerId();
+        int version = version(id);
+        assertError(() -> negotiationTransaction.withdraw(id, first, STRANGER, version), CommonErrorCode.NOT_PARTY);
+        assertError(() -> negotiationTransaction.withdraw(id, first, LENDER, version), CommonErrorCode.INVALID_STATE);
+        assertError(() -> negotiationTransaction.withdraw(id, first + 1000, BORROWER, version), CommonErrorCode.INVALID_STATE);
+        assertError(() -> negotiationTransaction.withdraw(id, first, BORROWER, version - 1), ContractErrorCode.VERSION_CONFLICT);
+
+        propose(id, LENDER, 200, 1);
+        assertError(() -> withdraw(id, first, BORROWER), CommonErrorCode.INVALID_STATE);
+        long second = (long) offers(id).getLast().get("sn");
+        jdbc.update("update tb_ctrt_prp_d set crt_dt = date_sub(crt_dt, interval 24 hour)");
+        assertError(() -> withdraw(id, second, LENDER), CommonErrorCode.INVALID_STATE);
+        assertThat(statuses(id)).containsExactly("COUNTERED", "PROPOSED");
+    }
+
+    @Test
+    void 거두는_중에_상대가_역제안하면_역제안이_거절된다() {
+        long id = negotiating();
+        long first = propose(id, BORROWER, 100, 1).offer().offerId();
+        int version = version(id);
+
+        assertWaitsThenRejected(() -> negotiationTransaction.withdraw(id, first, BORROWER, version),
+                () -> propose(id, LENDER, terms(version, 200, 1, null), null), ContractErrorCode.VERSION_CONFLICT);
+
+        assertThat(statuses(id)).containsExactly("WITHDRAWN");
+    }
+
+    // 끝내기(API-CTR-19)
+
+    @Test
+    void 받은_제안을_거절하면_제안과_협상이_함께_끝난다() {
+        long id = negotiating();
+        propose(id, BORROWER, 100, 1);
+
+        ContractEndResponse ended = negotiationTransaction.end(id, LENDER, EndReason.REJECTED, version(id));
+
+        assertThat(ended).isEqualTo(new ContractEndResponse(ContractStatus.ENDED, EndReason.REJECTED));
+        assertThat(contract(id)).containsEntry("stts_cd", "ENDED").containsEntry("end_rsn_cd", "REJECTED")
+                .containsEntry("ver", 3);
+        assertThat(statuses(id)).containsExactly("REJECTED");
+        assertEnded(id, "NEGOTIATING", LENDER, BORROWER);
+        assertError(() -> negotiationTransaction.end(id, LENDER, EndReason.QUIT, null), CommonErrorCode.INVALID_STATE);
+    }
+
+    @Test
+    void 거절은_답할_차례이고_version이_맞을_때만_된다() {
+        long id = negotiating();
+        assertError(() -> end(id, BORROWER, EndReason.REJECTED), CommonErrorCode.INVALID_STATE);
+        propose(id, BORROWER, 100, 1);
+
+        assertError(() -> end(id, BORROWER, EndReason.REJECTED), CommonErrorCode.INVALID_STATE);
+        assertError(() -> end(id, STRANGER, EndReason.REJECTED), CommonErrorCode.NOT_PARTY);
+        assertError(() -> negotiationTransaction.end(id, LENDER, EndReason.REJECTED, 1), ContractErrorCode.VERSION_CONFLICT);
+        jdbc.update("update tb_ctrt_prp_d set crt_dt = date_sub(crt_dt, interval 24 hour)");
+        assertError(() -> end(id, LENDER, EndReason.REJECTED), CommonErrorCode.INVALID_STATE);
+
+        assertThat(contract(id)).containsEntry("stts_cd", "NEGOTIATING");
+        assertThat(statuses(id)).containsExactly("PROPOSED");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PEER_DENIED, 1, 2", "PEER_DENIED, 2, 1", "QUIT, 1, 2", "QUIT, 2, 1"})
+    void 모르는_사람과_그만두기는_차례와_기한에_상관없이_끝낸다(EndReason reason, long actor, long peer) {
+        long id = negotiating();
+        propose(id, BORROWER, 100, 1);
+        jdbc.update("update tb_ctrt_prp_d set crt_dt = date_sub(crt_dt, interval 24 hour)");
+        assertError(() -> end(id, STRANGER, reason), CommonErrorCode.NOT_PARTY);
+
+        assertThat(negotiationTransaction.end(id, actor, reason, null).endReason()).isEqualTo(reason);
+
+        // 상대가 이미 본 제안이라 상태를 바꾸지 않는다
+        assertThat(statuses(id)).containsExactly("PROPOSED");
+        assertEnded(id, "NEGOTIATING", actor, peer);
+    }
+
+    @Test
+    void 연결_단계에서는_끝낼_수_없다() {
+        long id = connectTransaction.sendInvite(LENDER, PartyRole.LENDER, BORROWER, null).contractId();
+
+        assertError(() -> end(id, LENDER, EndReason.QUIT), CommonErrorCode.INVALID_STATE);
+    }
+
+    @Test
+    void 두_사람이_동시에_그만두면_한_번만_끝난다() {
+        long id = negotiating();
+        assertWaitsThenRejected(() -> end(id, LENDER, EndReason.QUIT),
+                () -> negotiationTransaction.end(id, BORROWER, EndReason.QUIT, null), CommonErrorCode.INVALID_STATE);
+
+        assertEnded(id, "NEGOTIATING", LENDER, BORROWER);
+    }
+
     // 도움 메서드
 
     /** 초대를 수락해 협상이 시작된 계약. version은 1이다 */
@@ -205,12 +346,33 @@ class NegotiationTransactionTest {
         return negotiationTransaction.propose(id, userId, request, nameMasked);
     }
 
+    private OfferWithdrawResponse withdraw(long id, long offerId, long userId) {
+        return negotiationTransaction.withdraw(id, offerId, userId, version(id));
+    }
+
+    private ContractEndResponse end(long id, long userId, EndReason reason) {
+        return negotiationTransaction.end(id, userId, reason, version(id));
+    }
+
     private static OfferProposeRequest terms(int version, long amount, int count, String message) {
         List<OfferProposeRequest.Installment> items = new ArrayList<>();
         for (int i = 1; i <= count; i++) {
             items.add(new OfferProposeRequest.Installment(i, DUE.plusMonths(i - 1), amount / count));
         }
         return new OfferProposeRequest(version, amount, items.getLast().dueDate(), items, message);
+    }
+
+    /** 협상이 끝난 기록과 신호, 원문을 지우라는 이벤트가 같은 시각으로 남는다 */
+    private void assertEnded(long id, String from, long actor, long peer) {
+        Map<String, Object> history = jdbc.queryForMap(
+                "select * from tb_ctrt_stts_hstry_l where ctrt_sn = ? order by sn desc limit 1", id);
+        assertThat(history).containsEntry("bfr_stts_cd", from).containsEntry("aftr_stts_cd", "ENDED")
+                .containsEntry("actr_sn", actor);
+        List<Map<String, Object>> events = jdbc.queryForList("select * from tb_otbx_evt_t order by sn desc limit 2");
+        assertThat((String) events.get(1).get("telgm_cn")).startsWith("{\"type\":\"ENDED\"")
+                .contains("\"version\":" + version(id)).contains("\"targetUserIds\":[" + peer + "]");
+        assertThat(events.get(0)).containsEntry("evt_type_cd", "contract-ended").containsEntry("telgm_cn",
+                "{\"contractId\":" + id + ",\"endedAt\":\"" + createdAt("tb_ctrt_stts_hstry_l", (long) history.get("sn")) + "\"}");
     }
 
     /** 미리 보는 것과 저장하는 것이 같은 기준으로 거절한다 */

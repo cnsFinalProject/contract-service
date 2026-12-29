@@ -5,24 +5,32 @@ import com.br.common.error.CommonErrorCode;
 import com.br.common.error.ErrorResponse.FieldError;
 import com.br.common.event.EventPublisher;
 import com.br.common.persistence.Auditor;
+import com.br.contract.dto.ContractEndResponse;
 import com.br.contract.dto.MyAction;
 import com.br.contract.dto.OfferProposeRequest;
 import com.br.contract.dto.OfferProposeResponse;
+import com.br.contract.dto.OfferWithdrawResponse;
 import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
+import com.br.contract.entity.ContractStatusHistory;
+import com.br.contract.entity.EndReason;
 import com.br.contract.entity.Offer;
 import com.br.contract.entity.OfferInstallment;
 import com.br.contract.entity.OfferStatus;
 import com.br.contract.entity.PeerLink;
+import com.br.contract.event.ContractEndedEvent;
 import com.br.contract.event.SignalEvent;
+import com.br.contract.event.SignalType;
 import com.br.contract.repository.ContractRepository;
+import com.br.contract.repository.ContractStatusHistoryRepository;
 import com.br.contract.repository.OfferInstallmentRepository;
 import com.br.contract.repository.OfferRepository;
 import com.br.contract.repository.PeerLinkRepository;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -45,6 +53,7 @@ public class NegotiationTransaction {
     private final PeerLinkRepository peerLinkRepository;
     private final OfferRepository offerRepository;
     private final OfferInstallmentRepository installmentRepository;
+    private final ContractStatusHistoryRepository historyRepository;
     private final NegotiationQueryService negotiationQueryService;
     private final OfferTermsValidator termsValidator;
     private final EventPublisher eventPublisher;
@@ -90,6 +99,65 @@ public class NegotiationTransaction {
         NegotiationCalculator now = negotiationQueryService.read(changed, link.getConnectedAt());
         return new OfferProposeResponse(negotiationQueryService.toResponse(changed, now, offer),
                 now.counterRemaining(), now.turnExpiresAt());
+    }
+
+    /**
+     * API-CTR-16. 상대가 답하기 전인 내 마지막 제안만 거둔다. 거두면 차례가 다시 나에게 온다.
+     * 거두기 전에 있던 상대의 제안은 COUNTERED 그대로라, 그 제안에 다시 답할 수는 없다.
+     */
+    @Transactional
+    public OfferWithdrawResponse withdraw(Long contractId, Long offerId, Long userId, int version) {
+        Contract contract = lock(contractId);
+        requireNegotiating(contract, userId, version);
+        PeerLink link = linkOf(contract);
+        NegotiationCalculator negotiation = negotiationQueryService.read(contract, link.getConnectedAt());
+        Offer latest = negotiation.latest();
+        if (latest == null || !latest.getId().equals(offerId) || !latest.getProposerId().equals(userId)
+                || latest.getStatus() != OfferStatus.PROPOSED || isExpired(negotiation)) {
+            throw invalidState(contract);
+        }
+        if (negotiation.withdrawRemaining(userId) == 0) {
+            throw new BusinessException(ContractErrorCode.WITHDRAW_LIMIT_EXCEEDED);
+        }
+
+        requireOneRow(contractRepository.increaseVersion(contractId, Auditor.current()), contractId);
+        answer(latest, OfferStatus.WITHDRAWN);
+        publishSignal(SignalType.OFFER_WITHDRAWN, contractId, peerOf(contract, userId));
+        log.info("제안 철회 contractId={} offerId={}", contractId, offerId);
+
+        NegotiationCalculator now = negotiationQueryService.read(contract, link.getConnectedAt());
+        return new OfferWithdrawResponse(negotiationQueryService.toResponse(contract, now, now.latest()));
+    }
+
+    /**
+     * API-CTR-19. 거절은 제안에 답할 차례일 때만 받고, 「모르는 사람이에요」와 「그만두기」는 두 사람 모두 서명을 마치기 전이면 언제든 받는다.
+     *
+     * @param version 거절일 때만 쓴다. 앱이 보지 못한 제안을 거절하지 않게 한다
+     */
+    @Transactional
+    public ContractEndResponse end(Long contractId, Long userId, EndReason reason, Integer version) {
+        Contract contract = lock(contractId);
+        if (reason == EndReason.REJECTED) {
+            requireNegotiating(contract, userId, version);
+            answer(requireOfferToRespond(contract, userId), OfferStatus.REJECTED);
+        } else {
+            requireParty(contract, userId);
+            if (contract.getStatus() != ContractStatus.NEGOTIATING && contract.getStatus() != ContractStatus.SIGNING) {
+                throw invalidState(contract);
+            }
+        }
+        end(contract, reason, userId);
+        return new ContractEndResponse(ContractStatus.ENDED, reason);
+    }
+
+    /** 이 사람이 답할 차례인 제안 */
+    private Offer requireOfferToRespond(Contract contract, Long userId) {
+        NegotiationCalculator negotiation =
+                negotiationQueryService.read(contract, linkOf(contract).getConnectedAt());
+        if (negotiation.myActionOf(userId) != MyAction.RESPOND_OFFER || isExpired(negotiation)) {
+            throw invalidState(contract);
+        }
+        return negotiation.latest();
     }
 
     /** 당사자, 상태, version, 차례와 기한, 남은 횟수, 조건 순서로 본다. 이미 낡은 화면이면 조건이 틀렸다고 하지 않고 먼저 알린다 */
@@ -157,8 +225,28 @@ public class NegotiationTransaction {
                 offer.getContractId());
     }
 
+    /** 협상을 끝낸다. 합의한 원문이 있으면 document가 이벤트를 받아 30일 뒤에 지운다 */
+    private void end(Contract contract, EndReason reason, Long userId) {
+        Long contractId = contract.getId();
+        ContractStatus from = contract.getStatus();
+        requireOneRow(contractRepository.end(contractId, from, reason, Auditor.current()), contractId);
+        ContractStatusHistory history = historyRepository.save(
+                ContractStatusHistory.byUser(contractId, from, ContractStatus.ENDED, userId));
+        publishSignal(SignalType.ENDED, contractId, peerOf(contract, userId));
+        // 앱이 보여 주는 삭제 날짜(offersPurgeAt)와 document가 지우는 날짜가 같도록 이력에 저장된 시각을 싣는다
+        eventPublisher.publish("contract-ended", contractId.toString(),
+                new ContractEndedEvent(contractId, history.getCreatedAt().truncatedTo(ChronoUnit.MILLIS)));
+        log.info("계약 상태 변경 contractId={} from={} to={}", contractId, from, ContractStatus.ENDED);
+    }
+
     private static Long peerOf(Contract contract, Long userId) {
         return userId.equals(contract.getLenderId()) ? contract.getBorrowerId() : contract.getLenderId();
+    }
+
+    /** 계약을 바꾼 뒤에 부른다. UPDATE 문이 바꾼 version을 다시 읽어 싣는다 */
+    private void publishSignal(SignalType type, Long contractId, Long targetUserId) {
+        Contract contract = contractRepository.findById(contractId).orElseThrow();
+        eventPublisher.publish("signal", contractId.toString(), SignalEvent.screenOnly(type, contract, targetUserId));
     }
 
     /** 계약 행을 잠그고 상태를 본 뒤라 0행이면 경합이 아니라 데이터가 어긋난 것이다. 모두 되돌린다 */
