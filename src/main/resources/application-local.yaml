@@ -19,3 +19,5 @@ server:
 br:
   user:
     base-url: ${USER_URL:http://localhost:8089}
+  trade:
+    base-url: ${TRADE_URL:http://localhost:8083}

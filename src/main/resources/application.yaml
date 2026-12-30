@@ -26,6 +26,11 @@ spring:
             read-timeout: 2000
 
 br:
-  # user 내부 API 주소. 이름과 기본값은 gateway, trade와 같다
+  # user · trade 내부 API 주소. 이름과 기본값은 gateway와 같다
   user:
     base-url: ${USER_URL:http://user-service:8080}
+  trade:
+    base-url: ${TRADE_URL:http://trade-service:8080}
+  change:
+    # 회차 하나를 하루 안에 보낼 수 있게 회차 금액을 하루 출금 한도까지로 막는다
+    daily-transfer-limit: 10000000
