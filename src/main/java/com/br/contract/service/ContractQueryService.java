@@ -16,13 +16,16 @@ import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
 import com.br.contract.entity.ContractStatusHistory;
+import com.br.contract.entity.ContractVersion;
 import com.br.contract.entity.EndReason;
 import com.br.contract.entity.Invite;
+import com.br.contract.entity.Offer;
 import com.br.contract.entity.PartyRole;
 import com.br.contract.entity.PeerLink;
 import com.br.contract.repository.ClosedContract;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractStatusHistoryRepository;
+import com.br.contract.repository.ContractVersionRepository;
 import com.br.contract.repository.InviteRepository;
 import com.br.contract.repository.PeerLinkRepository;
 import java.time.Duration;
@@ -58,6 +61,8 @@ public class ContractQueryService {
     private final PeerLinkRepository peerLinkRepository;
     private final ContractStatusHistoryRepository historyRepository;
     private final InviteRepository inviteRepository;
+    private final ContractVersionRepository versionRepository;
+    private final NegotiationQueryService negotiationQueryService;
 
     /** API-CTR-01 */
     @Transactional(readOnly = true)
@@ -82,9 +87,11 @@ public class ContractQueryService {
         Map<Long, PeerLink> links = peerLinkRepository
                 .findAllById(page.items().stream().map(Contract::getLinkId).toList()).stream()
                 .collect(Collectors.toMap(PeerLink::getId, Function.identity()));
+        Map<Long, NegotiationCalculator> negotiations = negotiationQueryService.readAll(page.items());
         List<ContractCardResponse> items = page.items().stream()
                 .map(contract -> card(contract, userId, null, contract.getCompletedAt(),
-                        userId.equals(links.get(contract.getLinkId()).getRequesterId())))
+                        userId.equals(links.get(contract.getLinkId()).getRequesterId()),
+                        negotiations.get(contract.getId())))
                 .toList();
         return new ContractListResponse(items, page.nextCursor(), contractRepository.countActive(userId, statuses));
     }
@@ -102,26 +109,32 @@ public class ContractQueryService {
                         userId, statuses, from, to, cursor.time(), cursor.id(), Limit.of(size + 1)),
                 size, row -> Cursor.format(row.closedAt(), row.contract().getId()));
 
+        Map<Long, NegotiationCalculator> negotiations = negotiationQueryService.readAll(
+                page.items().stream().map(ClosedContract::contract).toList());
         // 끝난 계약은 할 일이 없어 누가 연결을 시작했는지 볼 필요가 없다
         List<ContractCardResponse> items = page.items().stream()
-                .map(row -> card(row.contract(), userId, row.enderId(), row.closedAt(), false))
+                .map(row -> card(row.contract(), userId, row.enderId(), row.closedAt(), false,
+                        negotiations.get(row.contract().getId())))
                 .toList();
         return new ContractListResponse(
                 items, page.nextCursor(), contractRepository.countClosed(userId, statuses, from, to));
     }
 
     private static ContractCardResponse card(
-            Contract contract, Long userId, Long enderId, Instant closedAt, boolean requester) {
+            Contract contract, Long userId, Long enderId, Instant closedAt, boolean requester,
+            NegotiationCalculator negotiation) {
+        Offer lastOffer = negotiation.latestKept();
+        Long offeredAmount = lastOffer == null ? null : Long.valueOf(lastOffer.getAmount());
         return ContractCardResponse.builder()
                 .contractId(contract.getId())
                 .contractNo(contract.getContractNo())
                 .status(contract.getStatus())
                 .endReason(endReasonFor(userId, contract.getEndReason(), enderId))
                 .myRole(contract.roleOf(userId))
-                .amount(contract.getAmount())
+                .amount(contract.getAmount() == null ? offeredAmount : contract.getAmount())
                 // DB 기본값이 1이라 합의 전에도 1이 들어 있다
                 .installmentCount(contract.getContractNo() == null ? null : contract.getInstallmentCount())
-                .myAction(myAction(contract.getStatus(), requester))
+                .myAction(myAction(contract.getStatus(), requester, negotiation, userId))
                 .updatedAt(contract.getUpdatedAt())
                 .closedAt(closedAt)
                 .build();
@@ -168,6 +181,11 @@ public class ContractQueryService {
         // 서명이 끝난 뒤의 취소는 "연결이나 협상이 끝난" 것이 아니다
         boolean endedBeforeSigned = end != null && concludedAt == null;
 
+        // 연결이 끝난 뒤로는 협상 기록이 있다. 서명과 송금 화면도 합의한 조건을 latestOffer에서 읽는다
+        NegotiationCalculator negotiation = link.getConnectedAt() == null
+                ? null : negotiationQueryService.read(contract, link.getConnectedAt());
+        boolean negotiating = status == ContractStatus.NEGOTIATING;
+
         ContractDetailResponse response = ContractDetailResponse.builder()
                 .contractId(contract.getId())
                 .contractNo(contract.getContractNo())
@@ -175,8 +193,14 @@ public class ContractQueryService {
                 .status(status)
                 .endReason(endReasonFor(userId, contract.getEndReason(), enderId))
                 .myRole(myRole)
-                .myAction(myAction(status, userId.equals(link.getRequesterId())))
+                .myAction(myAction(status, userId.equals(link.getRequesterId()), negotiation, userId))
                 .version(contract.getVersion())
+                .turnRole(negotiation != null && (negotiating || status == ContractStatus.ENDED)
+                        ? turnRole(contract, negotiation) : null)
+                .turnExpiresAt(negotiating ? negotiation.turnExpiresAt() : null)
+                .latestOffer(negotiation == null
+                        ? null : negotiationQueryService.latestOfferFor(contract, negotiation, userId))
+                .counterRemaining(negotiation == null ? null : negotiation.counterRemaining())
                 .firstWithPeer(isFirstWithPeer(contract))
                 .concludedAt(concludedAt)
                 .disburseDueAt(plus(concludedAt, DISBURSE_TTL))
@@ -215,11 +239,15 @@ public class ContractQueryService {
                 .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
         PartyRole role = contract.roleOf(userId);
         if (role == null) {
-            return new ContractPartyResponse(false, null, null, false);
+            return new ContractPartyResponse(false, null, null, false, null);
         }
         ContractStatus status = contract.getStatus();
         boolean disbursed = status == ContractStatus.REPAYING || status == ContractStatus.COMPLETED;
-        return new ContractPartyResponse(true, role, status, disbursed);
+        String docHash = status == ContractStatus.SIGNING
+                ? versionRepository.findByContractIdAndVersion(contractId, ContractVersion.INITIAL_VERSION)
+                        .orElseThrow().getDocHash()
+                : null;
+        return new ContractPartyResponse(true, role, status, disbursed, docHash);
     }
 
     /** INT-CTR-01. 홈 목록(API-CTR-01 scope=ACTIVE)과 같은 상태 범위를 개수 제한 없이 준다 */
@@ -239,17 +267,27 @@ public class ContractQueryService {
 
     /**
      * 지금 할 일. 연결은 QR을 찍은 사람이 먼저 확인하고, 그다음 띄운 사람이 확인한다.
-     * TODO(3.3.3 협상, 3.3.4 서명, 송금, 상환): 아직 판단할 데이터가 없는 단계는 null이다
+     * TODO(3.3.4 서명, 송금, 상환): 아직 판단할 데이터가 없는 단계는 null이다
+     *
+     * @param negotiation 협상 중일 때만 쓴다
      */
-    private static MyAction myAction(ContractStatus status, boolean requester) {
+    private static MyAction myAction(
+            ContractStatus status, boolean requester, NegotiationCalculator negotiation, Long userId) {
         return switch (status) {
             case WAITING_PEER, PEER_JOINED -> requester ? MyAction.WAIT_PEER : MyAction.CONFIRM_PEER;
             case PEER_CONFIRMED -> requester ? MyAction.CONFIRM_PEER : MyAction.WAIT_PEER;
             // 명세에 값이 없어 정한 것: 보내는 중에는 두 사람 모두 결과를 기다린다
             case DISBURSING -> MyAction.WAIT_MONEY;
             case COMPLETED, CANCELLED, ENDED -> MyAction.NONE;
-            case NEGOTIATING, SIGNING, CONCLUDED, REPAYING -> null;
+            case NEGOTIATING -> negotiation.myActionOf(userId);
+            case SIGNING, CONCLUDED, REPAYING -> null;
         };
+    }
+
+    /** 합의한 뒤에 끝났으면 차례가 없다 */
+    private static PartyRole turnRole(Contract contract, NegotiationCalculator negotiation) {
+        Long userId = negotiation.turnUserId();
+        return userId == null ? null : contract.roleOf(userId);
     }
 
     private boolean isFirstWithPeer(Contract contract) {

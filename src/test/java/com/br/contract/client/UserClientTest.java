@@ -35,10 +35,10 @@ import org.springframework.test.context.DynamicPropertySource;
         HttpMessageConvertersAutoConfiguration.class})
 class UserClientTest {
 
-    /** 명세 INT-USR-01의 응답 필드 전부. contract가 받지 않는 필드도 넣는다 */
+    /** 명세 INT-USR-01과 INT-USR-08의 응답 필드 전부. contract가 받지 않는 필드도 넣는다 */
     private static final String SUMMARY = """
             {"name":"가짜이름","birthDate":"1999-03-15","phoneMasked":"010-****-5678","loginId":"fake01",
-             "status":"ACTIVE","primaryAccountSet":true,"pinSet":true}""";
+             "status":"ACTIVE","phone":"01000005678","primaryAccountSet":true,"pinSet":true}""";
 
     private static final AtomicInteger calls = new AtomicInteger();
     private static volatile int status;
@@ -78,6 +78,12 @@ class UserClientTest {
                 new UserSummaryResponse("가짜이름", LocalDate.of(1999, 3, 15), "010-****-5678", "fake01"));
         assertThat(path).isEqualTo("/internal/users/7/summary");
         assertThat(token).isEqualTo("test-service-token");
+    }
+
+    @Test
+    void 전화번호는_따로_받는다() {
+        assertThat(userClient.getPhone(7L).phone()).isEqualTo("01000005678");
+        assertThat(path).isEqualTo("/internal/users/7/phone");
     }
 
     @Test

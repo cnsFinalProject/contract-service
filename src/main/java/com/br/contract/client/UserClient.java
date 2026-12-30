@@ -1,6 +1,7 @@
 package com.br.contract.client;
 
 import com.br.contract.dto.UserLookupResponse;
+import com.br.contract.dto.UserPhoneResponse;
 import com.br.contract.dto.UserSummaryResponse;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,4 +24,8 @@ public interface UserClient {
      */
     @GetMapping("/internal/users/by-login-id/{loginId}")
     UserLookupResponse findByLoginId(@PathVariable("loginId") String loginId);
+
+    /** INT-USR-08 전체 전화번호. 차용증에 찍을 때만 부른다 */
+    @GetMapping("/internal/users/{userId}/phone")
+    UserPhoneResponse getPhone(@PathVariable("userId") Long userId);
 }

@@ -35,6 +35,13 @@ public record SignalEvent(
         return toReceiver(SignalType.CONNECT_INVITED, contract, receiverId, senderNameMasked);
     }
 
+    /** 제안을 받았다는 신호. QR로 만났으면 화면만 바꾸고, 초대로 연결했으면 알림함에도 남는다 */
+    public static SignalEvent offerSent(
+            Contract contract, Long receiverId, boolean inPerson, String proposerNameMasked) {
+        return new SignalEvent(SignalType.OFFER_SENT, contract.getId(), contract.getVersion(), List.of(receiverId),
+                contract.getLenderId(), contract.getBorrowerId(), inPerson, proposerNameMasked);
+    }
+
     /** 보낸 사람이 초대를 거뒀다는 신호. 받은 사람의 화면만 바꾼다 */
     public static SignalEvent withdrawn(Contract contract, Long receiverId) {
         return toReceiver(SignalType.CONNECT_CANCELLED, contract, receiverId, null);

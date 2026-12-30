@@ -51,7 +51,7 @@ class ContractInternalControllerTest {
     @Test
     void 당사자면_명세의_필드_이름_그대로_준다() throws Exception {
         when(service.getParty(10L, 1L))
-                .thenReturn(new ContractPartyResponse(true, PartyRole.LENDER, ContractStatus.REPAYING, true));
+                .thenReturn(new ContractPartyResponse(true, PartyRole.LENDER, ContractStatus.REPAYING, true, null));
 
         mockMvc.perform(parties("10", "1").header(ServiceTokenInterceptor.HEADER, TOKEN))
                 .andExpect(status().isOk())
@@ -64,7 +64,7 @@ class ContractInternalControllerTest {
 
     @Test
     void 당사자가_아니어도_200이고_role과_status는_null로_나간다() throws Exception {
-        when(service.getParty(10L, 3L)).thenReturn(new ContractPartyResponse(false, null, null, false));
+        when(service.getParty(10L, 3L)).thenReturn(new ContractPartyResponse(false, null, null, false, null));
 
         mockMvc.perform(parties("10", "3").header(ServiceTokenInterceptor.HEADER, TOKEN))
                 .andExpect(status().isOk())

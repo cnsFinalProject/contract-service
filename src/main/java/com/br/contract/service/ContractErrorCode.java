@@ -14,7 +14,11 @@ public enum ContractErrorCode implements ErrorCode {
     SELF_INVITE(HttpStatus.CONFLICT, "내 아이디로는 초대할 수 없어요."),
     NOT_INVITEE(HttpStatus.FORBIDDEN, "초대받은 계정으로 로그인해 주세요."),
     INVITE_EXPIRED(HttpStatus.GONE, "시간이 지난 초대예요."),
-    INVITE_WITHDRAWN(HttpStatus.GONE, "상대가 초대를 거뒀어요.");
+    INVITE_WITHDRAWN(HttpStatus.GONE, "상대가 초대를 거뒀어요."),
+    TERMS_INVALID(HttpStatus.UNPROCESSABLE_CONTENT, "조건을 다시 확인해 주세요."),
+    COUNTER_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "역제안 5번을 모두 썼어요. 받은 제안에 합의하거나 거절해 주세요."),
+    WITHDRAW_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "제안은 3번까지만 거둘 수 있어요."),
+    OFFER_DATE_PASSED(HttpStatus.CONFLICT, "첫 회차 날짜가 이미 됐어요. 날짜를 새로 정해야 합의할 수 있어요.");
 
     private final HttpStatus status;
     private final String message;
