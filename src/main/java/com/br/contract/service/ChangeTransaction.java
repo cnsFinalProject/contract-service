@@ -1,0 +1,247 @@
+package com.br.contract.service;
+
+import com.br.common.error.BusinessException;
+import com.br.common.error.CommonErrorCode;
+import com.br.common.event.EventPublisher;
+import com.br.contract.client.RemainingInstallmentsResponse;
+import com.br.contract.dto.ChangeBatchRequest;
+import com.br.contract.dto.ChangeProposeResponse;
+import com.br.contract.dto.ChangeResponse;
+import com.br.contract.dto.ChangeValidateRequest;
+import com.br.contract.entity.ChangeBatch;
+import com.br.contract.entity.ChangeBatchEndReason;
+import com.br.contract.entity.ChangeBatchStatus;
+import com.br.contract.entity.ChangeRequest;
+import com.br.contract.entity.ChangeStatus;
+import com.br.contract.entity.Contract;
+import com.br.contract.event.ChangeAnsweredEvent;
+import com.br.contract.event.ChangeAnsweredEvent.Answer;
+import com.br.contract.event.SignalEvent;
+import com.br.contract.event.SignalType;
+import com.br.contract.repository.ChangeBatchRepository;
+import com.br.contract.repository.ChangeRequestRepository;
+import com.br.contract.repository.ContractRepository;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+/**
+ * 변경 요청의 저장. 메서드 하나가 한 트랜잭션이고, 다른 서비스를 부르는 일은 ChangeService가 한다.
+ * 계약 행을 잠그는 것이 트랜잭션의 첫 조회여야 한다. 다른 조회를 먼저 하면 잠근 뒤에도 옛 요청 목록이 나온다(REPEATABLE READ).
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class ChangeTransaction {
+
+    private final ContractRepository contractRepository;
+    private final ChangeRequestRepository changeRequestRepository;
+    private final ChangeBatchRepository changeBatchRepository;
+    private final ChangeRequestService changeRequestService;
+    private final EventPublisher eventPublisher;
+
+    /**
+     * API-CTR-29 · 34. 하나라도 보낼 수 없으면 아무것도 저장하지 않는다.
+     *
+     * @param batch 여러 장을 한 묶음으로 보내는지
+     * @param currents 계약마다 trade가 준 남은 회차
+     */
+    @Transactional
+    public List<ChangeProposeResponse> propose(Long userId, List<ChangeBatchRequest.Item> items,
+            String assistantDraftId, boolean batch, Map<Long, RemainingInstallmentsResponse> currents,
+            String actorNameMasked) {
+        Map<Long, Contract> contracts = lockAll(items.stream().map(ChangeBatchRequest.Item::contractId).toList());
+        Long batchId = batch ? changeBatchRepository.save(ChangeBatch.open(userId, assistantDraftId)).getId() : null;
+        // 묶음은 답 기한이 모두 같아야 한꺼번에 끝난다
+        Instant now = now();
+        List<ChangeProposeResponse> responses = new ArrayList<>();
+        for (ChangeBatchRequest.Item item : items) {
+            Contract contract = contracts.get(item.contractId());
+            // trade를 부르는 사이에 바뀌었을 수 있어 잠근 뒤 다시 본다
+            ChangeHistory history = changeRequestService.requireSendable(contract, userId, item.type(),
+                    assistantDraftId != null);
+            changeRequestService.requireSchedule(
+                    new ChangeValidateRequest(contract.getId(), item.type(), item.newSchedule()),
+                    currents.get(contract.getId()), history);
+
+            ChangeRequest change = changeRequestRepository.save(ChangeRequest.propose(contract.getId(), userId,
+                    history.nextChangeNo(userId), history.nextRequestNo(userId), item.type(), item.newSchedule(),
+                    item.message(), assistantDraftId, batchId, now));
+            history.add(change);
+            signal(SignalType.CHANGE_PROPOSED, contract, actorNameMasked, peerOf(contract, userId));
+            answered(change, Answer.SENT);
+            log.info("변경 요청 보냄 contractId={} changeId={} batchId={}", contract.getId(), change.getId(), batchId);
+            responses.add(new ChangeProposeResponse(history.toResponse(change, contract), history.limits(userId)));
+        }
+        return responses;
+    }
+
+    /** API-CTR-30 */
+    @Transactional
+    public ChangeResponse withdraw(Long userId, Long changeId, Collection<Long> contractIds, String actorNameMasked) {
+        Map<Long, Contract> contracts = lockAll(contractIds);
+        ChangeRequest change = findChange(changeId);
+        Contract contract = contracts.get(change.getContractId());
+        requireParty(contract, userId);
+        if (!change.getRequesterId().equals(userId)) {
+            throw new BusinessException(ContractErrorCode.ROLE_NOT_ALLOWED);
+        }
+        if (change.getBatchId() != null) {
+            throw new BusinessException(CommonErrorCode.INVALID_STATE,
+                    "여러 약속을 함께 보낸 요청은 한꺼번에만 거둘 수 있어요.", Map.of());
+        }
+        Instant now = now();
+        if (!change.isAnswerable(now)) {
+            throw new BusinessException(CommonErrorCode.INVALID_STATE);
+        }
+        withdraw(change, contract, actorNameMasked, now);
+        return changeRequestService.history(contract).toResponse(change, contract);
+    }
+
+    /** API-CTR-32. 묶음에 든 요청이면 묶음 전체가 끝난다. */
+    @Transactional
+    public ChangeResponse reject(Long userId, Long changeId, Collection<Long> contractIds, String reasonCode,
+            String message, String actorNameMasked) {
+        Map<Long, Contract> contracts = lockAll(contractIds);
+        ChangeRequest change = findChange(changeId);
+        Contract contract = contracts.get(change.getContractId());
+        requireParty(contract, userId);
+        if (change.getRequesterId().equals(userId)) {
+            throw new BusinessException(ContractErrorCode.ROLE_NOT_ALLOWED);
+        }
+        Instant now = now();
+        if (!change.isAnswerable(now)) {
+            // 답 기한이 지났으면 만료 처리가 아직 돌지 않았어도 기한이 지났다고 알린다
+            throw new BusinessException(
+                    change.getStatus() == ChangeStatus.PENDING || change.getStatus() == ChangeStatus.EXPIRED
+                            ? ContractErrorCode.CHANGE_EXPIRED : CommonErrorCode.INVALID_STATE);
+        }
+        change.reject(reasonCode, message, now);
+        signal(SignalType.CHANGE_REJECTED, contract, actorNameMasked, change.getRequesterId());
+        answered(change, Answer.REJECTED);
+        if (change.getBatchId() != null) {
+            // 나머지 요청은 답을 받지 않고 끝난다. ai는 묶음을 끝낸 약속의 소식만 받는다(EVT-07)
+            for (ChangeRequest other : pendingIn(change.getBatchId())) {
+                other.withdraw(now);
+                Contract otherContract = contracts.get(other.getContractId());
+                if (!otherContract.getLenderId().equals(userId)) {
+                    signal(SignalType.CHANGE_BATCH_ENDED, otherContract, null, otherContract.getLenderId());
+                }
+            }
+            findBatch(change.getBatchId()).cancel(ChangeBatchEndReason.REJECTED, now);
+        }
+        log.info("변경 요청 거절 contractId={} changeId={} batchId={}", contract.getId(), changeId, change.getBatchId());
+        return changeRequestService.history(contract).toResponse(change, contract);
+    }
+
+    /** API-CTR-35 */
+    @Transactional
+    public void cancelBatch(Long userId, Long batchId, Collection<Long> contractIds, String actorNameMasked) {
+        Map<Long, Contract> contracts = lockAll(contractIds);
+        ChangeBatch batch = findBatch(batchId);
+        if (!batch.getRequesterId().equals(userId)) {
+            throw new BusinessException(CommonErrorCode.NOT_PARTY);
+        }
+        if (batch.getStatus() != ChangeBatchStatus.OPEN) {
+            throw new BusinessException(CommonErrorCode.INVALID_STATE);
+        }
+        Instant now = now();
+        for (ChangeRequest change : pendingIn(batchId)) {
+            withdraw(change, contracts.get(change.getContractId()), actorNameMasked, now);
+        }
+        batch.cancel(ChangeBatchEndReason.WITHDRAWN, now);
+    }
+
+    /** 답 기한이 지난 요청을 끝낸다. 묶음에 든 요청이면 묶음 전체를 끝낸다. 그 사이 답이 왔으면 아무것도 하지 않는다. */
+    @Transactional
+    public void expire(Long changeId, Collection<Long> contractIds) {
+        Map<Long, Contract> contracts = lockAll(contractIds);
+        ChangeRequest change = findChange(changeId);
+        Instant now = now();
+        if (change.getStatus() != ChangeStatus.PENDING || change.isAnswerable(now)) {
+            return;
+        }
+        List<ChangeRequest> expired =
+                change.getBatchId() == null ? List.of(change) : pendingIn(change.getBatchId());
+        for (ChangeRequest each : expired) {
+            each.expire(now);
+            Contract contract = contracts.get(each.getContractId());
+            signal(SignalType.CHANGE_EXPIRED, contract, null, contract.getLenderId(), contract.getBorrowerId());
+        }
+        answered(change, Answer.EXPIRED);
+        if (change.getBatchId() != null) {
+            findBatch(change.getBatchId()).cancel(ChangeBatchEndReason.EXPIRED, now);
+        }
+        log.info("변경 요청 답 기한 지남 changeId={} batchId={}", changeId, change.getBatchId());
+    }
+
+    private void withdraw(ChangeRequest change, Contract contract, String actorNameMasked, Instant now) {
+        change.withdraw(now);
+        signal(SignalType.CHANGE_WITHDRAWN, contract, actorNameMasked, peerOf(contract, change.getRequesterId()));
+        answered(change, Answer.WITHDRAWN);
+        log.info("변경 요청 거둠 contractId={} changeId={}", contract.getId(), change.getId());
+    }
+
+    /** 여러 계약을 잠글 때 서로 기다리지 않게 늘 번호 순서로 잠근다 */
+    private Map<Long, Contract> lockAll(Collection<Long> contractIds) {
+        Map<Long, Contract> contracts = new HashMap<>();
+        contractIds.stream().distinct().sorted().forEach(id -> contracts.put(id,
+                contractRepository.findByIdForUpdate(id).orElseThrow(() ->
+                        new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND, Map.of("contractId", id)))));
+        return contracts;
+    }
+
+    // 수락이 생기면 수락한 요청도 함께 되돌려야 한다
+    private List<ChangeRequest> pendingIn(Long batchId) {
+        return changeRequestRepository.findByBatchIdOrderByContractId(batchId).stream()
+                .filter(r -> r.getStatus() == ChangeStatus.PENDING).toList();
+    }
+
+    private ChangeRequest findChange(Long changeId) {
+        return changeRequestRepository.findById(changeId)
+                .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+    }
+
+    private ChangeBatch findBatch(Long batchId) {
+        return changeBatchRepository.findById(batchId)
+                .orElseThrow(() -> new BusinessException(CommonErrorCode.NOT_FOUND));
+    }
+
+    private void signal(SignalType type, Contract contract, String actorNameMasked, Long... targetUserIds) {
+        eventPublisher.publish("signal", contract.getId().toString(),
+                SignalEvent.change(type, contract, actorNameMasked, targetUserIds));
+    }
+
+    /** 도우미 요청안으로 보낸 요청만 ai에 알린다(EVT-07) */
+    private void answered(ChangeRequest change, Answer answer) {
+        if (change.getAssistantDraftId() == null) {
+            return;
+        }
+        eventPublisher.publish("change-answered", change.getContractId().toString(),
+                new ChangeAnsweredEvent(change.getContractId(), change.getId(), change.getAssistantDraftId(), answer,
+                        change.getRejectReasonCode(), change.getRejectMessage()));
+    }
+
+    private static void requireParty(Contract contract, Long userId) {
+        if (contract.roleOf(userId) == null) {
+            throw new BusinessException(CommonErrorCode.NOT_PARTY);
+        }
+    }
+
+    private static Long peerOf(Contract contract, Long userId) {
+        return userId.equals(contract.getLenderId()) ? contract.getBorrowerId() : contract.getLenderId();
+    }
+
+    /** DB가 밀리초까지만 남겨 응답과 저장된 시각이 같도록 맞춘다 */
+    private static Instant now() {
+        return Instant.now().truncatedTo(ChronoUnit.MILLIS);
+    }
+}
