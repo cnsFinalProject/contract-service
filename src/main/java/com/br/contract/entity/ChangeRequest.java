@@ -1,5 +1,6 @@
 package com.br.contract.entity;
 
+import com.br.common.persistence.BaseTimeEntity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -8,6 +9,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import lombok.AccessLevel;
@@ -17,14 +19,16 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 /**
- * 변경 요청 (tb_chg_dmnd_t). 도우미용 조회와 검사(INT-CTR-03 · 04)에서 읽기만 해 필요한 컬럼만 매핑했다.
- * 요청을 만들고 답하는 컬럼은 변경 API(API-CTR-29~)에서 더한다.
+ * 변경 요청 (tb_chg_dmnd_t). 상대가 24시간 안에 답하지 않으면 만료되고 원래 약속이 그대로 간다.
+ * 상태를 바꾸는 메서드는 계약 행을 잠근 트랜잭션에서만 부른다.
  */
 @Entity
 @Table(name = "tb_chg_dmnd_t")
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
-public class ChangeRequest {
+public class ChangeRequest extends BaseTimeEntity {
+
+    private static final Duration ANSWER_WINDOW = Duration.ofHours(24);
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -56,6 +60,15 @@ public class ChangeRequest {
     @Column(name = "src_cd")
     private ChangeSource source;
 
+    /** 도우미 요청안 번호. 직접 쓴 요청이면 null */
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "asst_drft_id")
+    private String assistantDraftId;
+
+    /** 여러 약속을 함께 보낸 묶음. 하나만 보냈으면 null */
+    @Column(name = "chg_bndl_sn")
+    private Long batchId;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "prp_cnd_cn")
     private List<ScheduleItem> schedule;
@@ -67,6 +80,11 @@ public class ChangeRequest {
     @Column(name = "expry_dt")
     private Instant expiresAt;
 
+    /** 만료된 이유. EXPIRED일 때만 있다 */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "end_rsn_cd")
+    private ChangeEndReason endReason;
+
     /** 거절 이유 코드. MORE_INSTALLMENTS · DATE · AMOUNT · OTHER. 고르지 않았으면 null */
     @Column(name = "rfsl_rsn_cd")
     private String rejectReasonCode;
@@ -77,9 +95,56 @@ public class ChangeRequest {
     @Column(name = "sign_expry_dt")
     private Instant signDueAt;
 
-    @Column(name = "crt_dt")
-    private Instant createdAt;
-
     @Column(name = "prcs_dt")
     private Instant answeredAt;
+
+    @Column(name = "chg_dt")
+    private Instant appliedAt;
+
+    public static ChangeRequest propose(Long contractId, Long requesterId, int changeNo, int requestNo,
+            ChangeType type, List<ScheduleItem> schedule, String message, String assistantDraftId, Long batchId,
+            Instant now) {
+        ChangeRequest request = new ChangeRequest();
+        request.contractId = contractId;
+        request.requesterId = requesterId;
+        request.changeNo = changeNo;
+        request.requestNo = requestNo;
+        request.type = type;
+        request.schedule = List.copyOf(schedule);
+        request.message = message;
+        request.source = assistantDraftId == null ? ChangeSource.MANUAL : ChangeSource.AI;
+        request.assistantDraftId = assistantDraftId;
+        request.batchId = batchId;
+        request.status = ChangeStatus.PENDING;
+        request.expiresAt = now.plus(ANSWER_WINDOW);
+        return request;
+    }
+
+    /** 답을 기다리는 중이고 답 기한도 남았는지 */
+    public boolean isAnswerable(Instant now) {
+        return status == ChangeStatus.PENDING && now.isBefore(expiresAt);
+    }
+
+    public void withdraw(Instant now) {
+        close(ChangeStatus.WITHDRAWN, now);
+    }
+
+    public void reject(String reasonCode, String message, Instant now) {
+        close(ChangeStatus.REJECTED, now);
+        rejectReasonCode = reasonCode;
+        rejectMessage = message;
+    }
+
+    public void expire(Instant now) {
+        close(ChangeStatus.EXPIRED, now);
+        endReason = ChangeEndReason.ANSWER_EXPIRED;
+    }
+
+    private void close(ChangeStatus closed, Instant now) {
+        if (status != ChangeStatus.PENDING) {
+            throw new IllegalStateException("답을 기다리는 요청이 아니다 status=" + status);
+        }
+        status = closed;
+        answeredAt = now;
+    }
 }

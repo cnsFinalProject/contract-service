@@ -18,7 +18,14 @@ public enum ContractErrorCode implements ErrorCode {
     TERMS_INVALID(HttpStatus.UNPROCESSABLE_CONTENT, "조건을 다시 확인해 주세요."),
     COUNTER_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "역제안 5번을 모두 썼어요. 받은 제안에 합의하거나 거절해 주세요."),
     WITHDRAW_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "제안은 3번까지만 거둘 수 있어요."),
-    OFFER_DATE_PASSED(HttpStatus.CONFLICT, "첫 회차 날짜가 이미 됐어요. 날짜를 새로 정해야 합의할 수 있어요.");
+    OFFER_DATE_PASSED(HttpStatus.CONFLICT, "첫 회차 날짜가 이미 됐어요. 날짜를 새로 정해야 합의할 수 있어요."),
+    CHANGE_ALREADY_OPEN(HttpStatus.CONFLICT, "이미 진행 중인 변경 요청이 있어요."),
+    CHANGE_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "이 약속은 더 바꿀 수 없어요."),
+    REQUEST_LIMIT_EXCEEDED(HttpStatus.CONFLICT, "이번 변경에서 보낼 수 있는 요청을 모두 썼어요."),
+    CHANGE_EXPIRED(HttpStatus.GONE, "답할 수 있는 시간이 지났어요."),
+    SCHEDULE_INVALID(HttpStatus.UNPROCESSABLE_CONTENT, "바꿀 일정을 다시 확인해 주세요."),
+    SAME_AS_REJECTED(HttpStatus.UNPROCESSABLE_CONTENT, "바로 전에 거절된 요청과 같은 회차표예요."),
+    REPAYMENT_IN_PROGRESS(HttpStatus.CONFLICT, "결과를 확인하고 있는 갚기가 있어요.");
 
     private final HttpStatus status;
     private final String message;

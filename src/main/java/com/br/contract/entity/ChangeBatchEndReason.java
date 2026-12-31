@@ -1,0 +1,7 @@
+package com.br.contract.entity;
+
+public enum ChangeBatchEndReason {
+    WITHDRAWN,
+    REJECTED,
+    EXPIRED
+}

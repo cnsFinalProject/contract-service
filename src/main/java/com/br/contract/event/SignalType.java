@@ -31,5 +31,20 @@ public enum SignalType {
     AGREED,
 
     /** RT-07 협상이 끝남. 이유는 싣지 않는다 */
-    ENDED
+    ENDED,
+
+    /** RT-15 변경 요청이 옴 */
+    CHANGE_PROPOSED,
+
+    /** RT-15 보낸 사람이 변경 요청을 거둠 */
+    CHANGE_WITHDRAWN,
+
+    /** RT-15 변경 요청이 거절됨 */
+    CHANGE_REJECTED,
+
+    /** RT-15 답 기한이 지남 */
+    CHANGE_EXPIRED,
+
+    /** RT-15 함께 보낸 다른 약속 때문에 변경 요청이 끝남 */
+    CHANGE_BATCH_ENDED
 }

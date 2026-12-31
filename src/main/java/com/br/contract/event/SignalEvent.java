@@ -57,4 +57,11 @@ public record SignalEvent(
                 List.of(receiverId), lenderId == null ? receiverId : lenderId,
                 borrowerId == null ? receiverId : borrowerId, null, actorNameMasked);
     }
+
+    /** 변경 요청 신호(RT-15). 문구에 이름을 쓰는 종류에만 행동한 사람의 가린 이름을 싣는다. */
+    public static SignalEvent change(SignalType type, Contract contract, String actorNameMasked,
+            Long... targetUserIds) {
+        return new SignalEvent(type, contract.getId(), contract.getVersion(), List.of(targetUserIds),
+                contract.getLenderId(), contract.getBorrowerId(), null, actorNameMasked);
+    }
 }
