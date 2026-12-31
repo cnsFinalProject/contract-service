@@ -27,6 +27,7 @@ import com.br.contract.entity.PartyRole;
 import com.br.contract.entity.ScheduleItem;
 import com.br.contract.repository.ChangeRequestRepository;
 import com.br.contract.repository.ContractRepository;
+import com.br.contract.repository.ContractVersionRepository;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -49,7 +50,7 @@ class ChangeRequestServiceTest {
     private final UserClient users = mock(UserClient.class);
     private final TradeClient trade = mock(TradeClient.class);
     private final ChangeRequestService service =
-            new ChangeRequestService(contracts, requests, users, trade, 10_000_000L);
+            new ChangeRequestService(contracts, requests, mock(ContractVersionRepository.class), users, trade, 10_000_000L);
 
     @BeforeEach
     void 갚는_중이고_2회차와_3회차가_남은_계약() {
