@@ -155,6 +155,9 @@ public class ChangeTransaction {
         }
         Instant now = now();
         for (ChangeRequest change : pendingIn(batchId)) {
+            if (!change.isAnswerable(now)) {
+                throw new BusinessException(CommonErrorCode.INVALID_STATE);
+            }
             withdraw(change, contracts.get(change.getContractId()), actorNameMasked, now);
         }
         batch.cancel(ChangeBatchEndReason.WITHDRAWN, now);

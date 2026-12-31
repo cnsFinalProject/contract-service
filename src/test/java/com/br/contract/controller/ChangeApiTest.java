@@ -223,6 +223,8 @@ class ChangeApiTest {
                 .andExpect(status().isCreated());
         jdbc.update("update tb_chg_dmnd_t set expry_dt = '2020-01-01'");
 
+        post(BORROWER, "/change-batches/" + lastBatchId() + "/cancel", "")
+                .andExpect(content().string(containsString("INVALID_STATE")));
         scheduler.expireOverdue();
 
         assertThat(statuses()).containsExactly("EXPIRED", "EXPIRED");
