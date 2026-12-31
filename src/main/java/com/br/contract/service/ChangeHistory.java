@@ -22,6 +22,8 @@ class ChangeHistory {
 
     private final List<ChangeRequest> requests;
     private final List<ScheduleItem> initialSchedule;
+    // 번호를 계산하는 사이 자정이 지나도 같은 날로 본다
+    private final LocalDate today = LocalDate.now(KST);
 
     ChangeHistory(List<ChangeRequest> requests, List<ScheduleItem> initialSchedule) {
         this.requests = new ArrayList<>(requests);
@@ -120,7 +122,7 @@ class ChangeHistory {
             return false;
         }
         LocalDate deadline = reproposeDeadline(last);
-        return deadline == null || !LocalDate.now(KST).isAfter(deadline);
+        return deadline == null || !today.isAfter(deadline);
     }
 
     /** 바꾸려던 회차 중 가장 이른 원래 갚는 날의 전날 */
