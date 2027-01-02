@@ -279,9 +279,16 @@ public class ChangeTransaction {
         List<ChangeRequest> expired =
                 change.getBatchId() == null ? List.of(change) : openIn(change.getBatchId());
         for (ChangeRequest each : expired) {
-            undoAccept(each);
-            each.expire(reason, now);
             Contract contract = contracts.get(each.getContractId());
+            boolean accepted = each.getStatus() == ChangeStatus.ACCEPTED;
+            undoAccept(each);
+            if (reason == ChangeEndReason.ANSWER_EXPIRED && accepted) {
+                // 수락한 사람까지 답하지 않은 것으로 남기지 않는다. 다른 사람이 거절했을 때와 같이 끝낸다
+                each.withdraw(now);
+                signal(SignalType.CHANGE_BATCH_ENDED, contract, null, contract.getLenderId());
+                continue;
+            }
+            each.expire(reason, now);
             signal(switch (reason) {
                 case ANSWER_EXPIRED -> SignalType.CHANGE_EXPIRED;
                 case SIGN_EXPIRED -> SignalType.CHANGE_SIGN_EXPIRED;

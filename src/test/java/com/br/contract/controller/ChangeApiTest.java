@@ -391,14 +391,19 @@ class ChangeApiTest {
     }
 
     @Test
-    void 묶음에서_한_명이_답하지_않으면_수락한_것도_만료된다() throws Exception {
+    void 묶음에서_한_명이_답하지_않으면_수락한_사람은_기한_지남으로_남지_않는다() throws Exception {
         sendBatchAndAcceptFirst();
         jdbc.update("update tb_chg_dmnd_t set expry_dt = '2020-01-01' where stts_cd = 'PENDING'");
 
         scheduler.expireOverdue();
 
-        assertThat(statuses()).containsExactly("EXPIRED", "EXPIRED");
+        assertThat(statuses()).containsExactly("WITHDRAWN", "EXPIRED");
         assertThat(newVersions()).isZero();
+        assertThat(jdbc.queryForObject("select end_rsn_cd from tb_chg_bndl_t", String.class)).isEqualTo("EXPIRED");
+        assertThat(events("CHANGE_BATCH_ENDED")).hasSize(1).first().asString()
+                .contains("\"targetUserIds\":[" + LENDER + "]");
+        assertThat(events("CHANGE_EXPIRED")).hasSize(1);
+        assertThat(events("\"EXPIRED\"")).hasSize(1);
     }
 
     @Test
