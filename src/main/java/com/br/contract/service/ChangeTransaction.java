@@ -16,6 +16,7 @@ import com.br.contract.entity.ChangeRequest;
 import com.br.contract.entity.ChangeStatus;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractVersion;
+import com.br.contract.event.ChangeAcceptedEvent;
 import com.br.contract.event.ChangeAnsweredEvent;
 import com.br.contract.event.ChangeAnsweredEvent.Answer;
 import com.br.contract.event.SignalEvent;
@@ -209,6 +210,51 @@ public class ChangeTransaction {
         batch.cancel(ChangeBatchEndReason.WITHDRAWN, now);
     }
 
+    /**
+     * API-CTR-22. 두 사람이 새 차용증에 모두 서명한 변경을 적용한다. 묶음이면 모든 약속의 서명이 끝났을 때 함께 적용한다.
+     * 서명이 모두 있는지는 부르는 쪽이 마지막 서명을 저장하는 트랜잭션에서 확인한다.
+     * TODO(3.3.4 서명): 서명 저장과 이 메서드를 부르는 API. 서명 표에 넣을 본인인증 번호와 서명값이 정해져야 한다.
+     * document에 알리는 contract-concluded(EVT-04)도 서명 목록이 있어야 해서 그때 보낸다
+     */
+    @Transactional
+    public void apply(Long changeId, Collection<Long> contractIds) {
+        Map<Long, Contract> contracts = lockAll(contractIds);
+        ChangeRequest signed = findChange(changeId);
+        List<ChangeRequest> changes = signed.getBatchId() == null ? List.of(signed)
+                : changeRequestRepository.findByBatchIdOrderByContractId(signed.getBatchId());
+        Instant now = now();
+        if (changes.stream().anyMatch(each ->
+                each.getStatus() != ChangeStatus.ACCEPTED || each.overdue(now) != null)) {
+            throw new BusinessException(CommonErrorCode.INVALID_STATE);
+        }
+        for (ChangeRequest change : changes) {
+            Contract contract = contracts.get(change.getContractId());
+            ContractVersion version = contractVersionRepository.findById(change.getResultVersionId()).orElseThrow();
+            change.apply(now);
+            contract.useDocumentVersion(version.getVersion());
+            eventPublisher.publish("change-accepted", contract.getId().toString(),
+                    new ChangeAcceptedEvent(contract.getId(), change.getId(), version.getVersion(),
+                            version.getContractNo(), change.getSchedule()));
+            signal(SignalType.CHANGE_APPLIED, contract, null, contract.getLenderId(), contract.getBorrowerId());
+            answered(change, Answer.APPLIED);
+            log.info("변경 요청 상태 변경 contractId={} changeId={} from={} to={}", contract.getId(), change.getId(),
+                    ChangeStatus.ACCEPTED, ChangeStatus.APPLIED);
+        }
+        if (signed.getBatchId() != null) {
+            findBatch(signed.getBatchId()).confirm(now);
+        }
+    }
+
+    /** API-CTR-22. 서명하려는데 남은 돈이 새 일정의 합과 달라졌으면 그 변경을 바로 끝낸다 */
+    @Transactional
+    public void endByScheduleChange(Long changeId, Collection<Long> contractIds) {
+        Map<Long, Contract> contracts = lockAll(contractIds);
+        ChangeRequest change = findChange(changeId);
+        if (change.getStatus() == ChangeStatus.ACCEPTED) {
+            end(change, contracts, ChangeEndReason.SCHEDULE_CHANGED, now());
+        }
+    }
+
     /** 답 기한이나 서명 기한이 지난 요청을 끝낸다. 묶음에 든 요청이면 묶음 전체를 끝낸다. 그 사이 답이 왔으면 아무것도 하지 않는다. */
     @Transactional
     public void expire(Long changeId, Collection<Long> contractIds) {
@@ -219,25 +265,35 @@ public class ChangeTransaction {
     private void expireIfOverdue(ChangeRequest change, Map<Long, Contract> contracts) {
         Instant now = now();
         ChangeEndReason reason = change.overdue(now);
-        if (reason == null) {
-            return;
+        if (reason != null) {
+            end(change, contracts, reason, now);
         }
-        boolean signExpired = reason == ChangeEndReason.SIGN_EXPIRED;
+    }
+
+    /** 효력 없이 끝낸다. 묶음에 든 요청이면 묶음 전체가 원래대로 돌아간다 */
+    private void end(ChangeRequest change, Map<Long, Contract> contracts, ChangeEndReason reason, Instant now) {
         List<ChangeRequest> expired =
                 change.getBatchId() == null ? List.of(change) : openIn(change.getBatchId());
         for (ChangeRequest each : expired) {
             undoAccept(each);
             each.expire(reason, now);
             Contract contract = contracts.get(each.getContractId());
-            signal(signExpired ? SignalType.CHANGE_SIGN_EXPIRED : SignalType.CHANGE_EXPIRED, contract, null,
+            signal(switch (reason) {
+                case ANSWER_EXPIRED -> SignalType.CHANGE_EXPIRED;
+                case SIGN_EXPIRED -> SignalType.CHANGE_SIGN_EXPIRED;
+                case SCHEDULE_CHANGED -> SignalType.CHANGE_VOIDED;
+            }, contract, null,
                     contract.getLenderId(), contract.getBorrowerId());
         }
         answered(change, Answer.EXPIRED);
         if (change.getBatchId() != null) {
-            findBatch(change.getBatchId()).cancel(
-                    signExpired ? ChangeBatchEndReason.SIGN_EXPIRED : ChangeBatchEndReason.EXPIRED, now);
+            findBatch(change.getBatchId()).cancel(switch (reason) {
+                case ANSWER_EXPIRED -> ChangeBatchEndReason.EXPIRED;
+                case SIGN_EXPIRED -> ChangeBatchEndReason.SIGN_EXPIRED;
+                case SCHEDULE_CHANGED -> ChangeBatchEndReason.SCHEDULE_CHANGED;
+            }, now);
         }
-        log.info("변경 요청 기한 지남 changeId={} batchId={} reason={}", change.getId(), change.getBatchId(), reason);
+        log.info("변경 요청 만료 changeId={} batchId={} reason={}", change.getId(), change.getBatchId(), reason);
     }
 
     private void withdraw(ChangeRequest change, Contract contract, String actorNameMasked, Instant now) {

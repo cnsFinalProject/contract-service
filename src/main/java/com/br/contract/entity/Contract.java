@@ -81,6 +81,10 @@ public class Contract extends BaseTimeEntity {
     @Column(name = "rtrcn_dt")
     private Instant cancelledAt;
 
+    /** 지금 효력이 있는 차용증의 버전. 서명이 끝나기 전에는 0 */
+    @Column(name = "now_ver_no")
+    private int documentVersion;
+
     /** API ContractDetail.version. 상태를 바꾸는 UPDATE 문이 1씩 올린다. @Version은 쓰지 않는다 */
     @Column(name = "ver")
     private int version;
@@ -109,6 +113,11 @@ public class Contract extends BaseTimeEntity {
         contract.status = ContractStatus.WAITING_PEER;
         contract.installmentCount = 1;
         return contract;
+    }
+
+    /** 두 사람이 모두 서명한 차용증으로 바꾼다. 계약 행을 잠근 트랜잭션에서만 부른다 */
+    public void useDocumentVersion(int version) {
+        documentVersion = version;
     }
 
     /** 이 사람이 맡은 역할. 당사자가 아니면 null */

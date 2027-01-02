@@ -4,5 +4,6 @@ public enum ChangeBatchEndReason {
     WITHDRAWN,
     REJECTED,
     EXPIRED,
-    SIGN_EXPIRED
+    SIGN_EXPIRED,
+    SCHEDULE_CHANGED
 }

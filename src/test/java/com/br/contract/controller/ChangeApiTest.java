@@ -1,6 +1,7 @@
 package com.br.contract.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -10,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.br.common.error.BusinessException;
 import com.br.common.web.GatewayHeaders;
 import com.br.contract.TestcontainersConfiguration;
 import com.br.contract.client.DocumentClient;
@@ -22,6 +24,7 @@ import com.br.contract.dto.UserPhoneResponse;
 import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.service.ChangeExpiryScheduler;
 import com.br.contract.service.ChangeRequestService;
+import com.br.contract.service.ChangeTransaction;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -61,6 +64,9 @@ class ChangeApiTest {
     private JdbcTemplate jdbc;
     @Autowired
     private ChangeExpiryScheduler scheduler;
+
+    @Autowired
+    private ChangeTransaction changeTransaction;
     @Autowired
     private ChangeRequestService changeRequestService;
     @MockitoBean
@@ -93,7 +99,7 @@ class ChangeApiTest {
     void tearDown() {
         // 요청과 새 차용증이 서로를 가리켜서 먼저 끊는다
         jdbc.update("update tb_chg_dmnd_t set stts_cd = 'PENDING', prcs_dt = null, rslt_ver_sn = null,"
-                + " sign_expry_dt = null where rslt_ver_sn is not null");
+                + " sign_expry_dt = null, chg_dt = null where rslt_ver_sn is not null");
         jdbc.update("delete from tb_ctrt_ver_d");
         for (String table : List.of("tb_chg_dmnd_t", "tb_chg_bndl_t", "tb_otbx_evt_t", "tb_ctrt_stts_hstry_l",
                 "tb_ctrt_ver_d", "tb_ctrt_m", "tb_ctpt_lnkg_t")) {
@@ -468,6 +474,49 @@ class ChangeApiTest {
     }
 
     /** 서명 기한은 수락한 때부터 24시간보다 이를 수 없어 둘 다 앞당긴다 */
+    @Test
+    void 모두_서명하면_묶음이_함께_적용되고_trade와_도우미에_알린다() throws Exception {
+        long waiting = sendBatchAndAcceptFirst();
+        assertThatThrownBy(() -> changeTransaction.apply(waiting, contractIds()))
+                .isInstanceOf(BusinessException.class);
+        accept(OTHER_LENDER, waiting).andExpect(status().isOk());
+
+        changeTransaction.apply(waiting, contractIds());
+
+        assertThat(statuses()).containsExactly("APPLIED", "APPLIED");
+        assertThat(jdbc.queryForObject("select stts_cd from tb_chg_bndl_t", String.class)).isEqualTo("CONFIRMED");
+        assertThat(jdbc.queryForList("select now_ver_no from tb_ctrt_m", Integer.class)).containsExactly(2, 2);
+        assertThat(events("newSchedule")).hasSize(2).first().asString().contains("\"version\":2")
+                .contains("-2\"", "{\"label\":\"1-2\",\"dueDate\":\"" + DUE.plusDays(30) + "\",\"amount\":50000}");
+        assertThat(events("\"APPLIED\"")).hasSize(2).allMatch(e -> e.contains(DRAFT_ID));
+        assertThat(events("CHANGE_APPLIED")).hasSize(2);
+        // 적용된 뒤에는 서명 기한이 지나도 그대로이고, 새 변경을 요청할 수 있다
+        passSignDue();
+        scheduler.expireOverdue();
+        assertThat(statuses()).containsExactly("APPLIED", "APPLIED");
+        detail(LENDER, contractIds().getFirst()).andExpect(jsonPath("$.pendingChange").isEmpty())
+                .andExpect(jsonPath("$.changeLimits.changesUsed").value(1));
+    }
+
+    @Test
+    void 서명하는_사이_남은_돈이_바뀌면_모두_원래대로_끝난다() throws Exception {
+        accept(OTHER_LENDER, sendBatchAndAcceptFirst()).andExpect(status().isOk());
+
+        changeTransaction.endByScheduleChange(lastChangeId(), contractIds());
+
+        assertThat(statuses()).containsExactly("EXPIRED", "EXPIRED");
+        assertThat(newVersions()).isZero();
+        assertThat(jdbc.queryForList("select end_rsn_cd from tb_chg_dmnd_t union all select end_rsn_cd from tb_chg_bndl_t",
+                String.class)).containsOnly("SCHEDULE_CHANGED");
+        assertThat(events("CHANGE_VOIDED")).hasSize(2);
+        assertThat(events("\"EXPIRED\"")).hasSize(1);
+        assertThat(events("newSchedule")).isEmpty();
+    }
+
+    private List<Long> contractIds() {
+        return jdbc.queryForList("select sn from tb_ctrt_m order by sn", Long.class);
+    }
+
     private void passSignDue() {
         jdbc.update("update tb_chg_dmnd_t set prcs_dt = '2020-01-01', sign_expry_dt = '2020-01-02'");
     }

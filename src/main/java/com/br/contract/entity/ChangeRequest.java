@@ -162,6 +162,15 @@ public class ChangeRequest extends BaseTimeEntity {
         answeredAt = null;
     }
 
+    /** 두 사람이 모두 서명해 새 일정이 효력을 얻음 */
+    public void apply(Instant now) {
+        if (status != ChangeStatus.ACCEPTED) {
+            throw new IllegalStateException("수락한 요청이 아니다 status=" + status);
+        }
+        status = ChangeStatus.APPLIED;
+        appliedAt = now;
+    }
+
     public void withdraw(Instant now) {
         close(ChangeStatus.WITHDRAWN, now);
     }

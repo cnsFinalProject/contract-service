@@ -54,6 +54,12 @@ public class ChangeBatch extends BaseTimeEntity {
         return batch;
     }
 
+    /** 모두 서명해 함께 바뀜 */
+    public void confirm(Instant now) {
+        status = ChangeBatchStatus.CONFIRMED;
+        endedAt = now;
+    }
+
     public void cancel(ChangeBatchEndReason reason, Instant now) {
         status = ChangeBatchStatus.CANCELLED;
         endReason = reason;

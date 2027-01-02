@@ -51,6 +51,10 @@ public enum SignalType {
     /** RT-15 새 차용증에 서명할 기한이 지남 */
     CHANGE_SIGN_EXPIRED,
 
+    /** RT-15 두 사람이 모두 서명해 새 일정이 적용됨 */
+    CHANGE_APPLIED,
+    /** RT-15 서명하는 사이 남은 돈이 바뀌어 변경 요청이 끝남 */
+    CHANGE_VOIDED,
     /** RT-15 함께 보낸 다른 약속 때문에 변경 요청이 끝남 */
     CHANGE_BATCH_ENDED
 }

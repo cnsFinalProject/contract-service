@@ -8,6 +8,6 @@ public record ChangeAnsweredEvent(Long contractId, Long changeId, String assista
         String reasonCode, String reason) {
 
     public enum Answer {
-        SENT, WITHDRAWN, REJECTED, EXPIRED
+        SENT, WITHDRAWN, APPLIED, REJECTED, EXPIRED
     }
 }
