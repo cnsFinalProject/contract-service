@@ -23,6 +23,7 @@ import com.br.contract.entity.ScheduleItem;
 import com.br.contract.repository.ChangeRequestRepository;
 import com.br.contract.repository.ContractRepository;
 import com.br.contract.repository.ContractVersionRepository;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -30,6 +31,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
@@ -74,7 +76,7 @@ public class ChangeRequestService {
             return new BorrowedContractsResponse.Item(contract.getId(), contract.getLenderId(),
                     names.computeIfAbsent(contract.getLenderId(), id -> userClient.getSummary(id).name()),
                     history.requests().stream().filter(ChangeHistory::isOpen).findFirst()
-                            .map(open -> toPendingChange(contract, open)).orElse(null),
+                            .map(open -> toPendingChange(contract, open, history.signDueAt(open))).orElse(null),
                     history.limits(borrowerId),
                     history.requests().stream()
                             .filter(r -> r.getStatus() == ChangeStatus.REJECTED
@@ -134,9 +136,13 @@ public class ChangeRequestService {
         Map<Long, List<ScheduleItem>> schedules = versionRepository
                 .findByContractIdInAndVersion(contractIds, ContractVersion.INITIAL_VERSION)
                 .stream().collect(Collectors.toMap(ContractVersion::getContractId, this::initialSchedule));
+        List<Long> batchIds = requests.values().stream().flatMap(List::stream)
+                .map(ChangeRequest::getBatchId).filter(Objects::nonNull).distinct().toList();
+        Set<Long> waitingBatchIds = changeRequestRepository.findByBatchIdInAndStatus(batchIds, ChangeStatus.PENDING)
+                .stream().map(ChangeRequest::getBatchId).collect(Collectors.toSet());
         return contractIds.stream().collect(Collectors.toMap(id -> id,
                 id -> new ChangeHistory(requests.getOrDefault(id, List.of()),
-                        schedules.getOrDefault(id, List.of()))));
+                        schedules.getOrDefault(id, List.of()), waitingBatchIds)));
     }
 
     private List<ScheduleItem> initialSchedule(ContractVersion version) {
@@ -253,10 +259,10 @@ public class ChangeRequestService {
         return true;
     }
 
-    private PendingChange toPendingChange(Contract contract, ChangeRequest open) {
+    private PendingChange toPendingChange(Contract contract, ChangeRequest open, Instant signDueAt) {
         return new PendingChange(open.getId(), open.getRequestNo(), open.getType(),
                 contract.roleOf(open.getRequesterId()), open.getSchedule(), open.getMessage(), open.getStatus(),
-                open.getExpiresAt(), open.getSignDueAt(), open.getSource(), open.getCreatedAt(), open.getAnsweredAt());
+                open.getExpiresAt(), signDueAt, open.getSource(), open.getCreatedAt(), open.getAnsweredAt());
     }
 
     private ChangeValidateResponse.Error scheduleInvalid(String message) {

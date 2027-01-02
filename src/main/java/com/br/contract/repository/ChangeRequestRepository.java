@@ -15,6 +15,9 @@ public interface ChangeRequestRepository extends JpaRepository<ChangeRequest, Lo
     /** 묶음 안의 요청 전부 */
     List<ChangeRequest> findByBatchIdOrderByContractId(Long batchId);
 
+    /** 묶음들에서 그 상태인 요청 */
+    List<ChangeRequest> findByBatchIdInAndStatus(Collection<Long> batchIds, ChangeStatus status);
+
     /** 답 기한이 지난 요청 */
     List<ChangeRequest> findByStatusAndExpiresAtLessThanEqualOrderById(ChangeStatus status, Instant now);
 }

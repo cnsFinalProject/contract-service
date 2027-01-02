@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class ChangeHistoryTest {
@@ -23,7 +24,7 @@ class ChangeHistoryTest {
     @Test
     void 바꾸기_전_표에는_요청에_담긴_회차만_남는다() {
         ChangeRequest request = split(BORROWER, 1, 1);
-        ChangeHistory history = new ChangeHistory(List.of(request), List.of(FIRST, SECOND, THIRD));
+        ChangeHistory history = new ChangeHistory(List.of(request), List.of(FIRST, SECOND, THIRD), Set.of());
 
         assertThat(history.before(request)).containsExactly(SECOND, THIRD);
     }
@@ -32,7 +33,7 @@ class ChangeHistoryTest {
     void 거절되면_바꾸려던_회차의_원래_날_전날까지_다시_보낼_수_있다() {
         ChangeRequest request = split(BORROWER, 1, 1);
         request.reject("DATE", null, Instant.now());
-        ChangeHistory history = new ChangeHistory(List.of(request), List.of(FIRST, SECOND, THIRD));
+        ChangeHistory history = new ChangeHistory(List.of(request), List.of(FIRST, SECOND, THIRD), Set.of());
 
         assertThat(history.reproposeUntil(request)).isEqualTo(SECOND.dueDate().minusDays(1));
         assertThat(history.nextChangeNo(BORROWER)).isEqualTo(1);
@@ -43,7 +44,7 @@ class ChangeHistoryTest {
     void 상대가_보내면_새_변경이다() {
         ChangeRequest request = split(BORROWER, 1, 1);
         request.withdraw(Instant.now());
-        ChangeHistory history = new ChangeHistory(List.of(request), List.of(FIRST, SECOND, THIRD));
+        ChangeHistory history = new ChangeHistory(List.of(request), List.of(FIRST, SECOND, THIRD), Set.of());
 
         assertThat(history.nextChangeNo(LENDER)).isEqualTo(2);
         assertThat(history.nextRequestNo(LENDER)).isEqualTo(1);
@@ -54,7 +55,7 @@ class ChangeHistoryTest {
         ScheduleItem dueToday = new ScheduleItem("2", TODAY, 60_000);
         ChangeRequest request = split(BORROWER, 1, 1);
         request.reject(null, null, Instant.now());
-        ChangeHistory history = new ChangeHistory(List.of(request), List.of(dueToday, THIRD));
+        ChangeHistory history = new ChangeHistory(List.of(request), List.of(dueToday, THIRD), Set.of());
 
         assertThat(history.reproposeUntil(request)).isNull();
         assertThat(history.nextChangeNo(BORROWER)).isEqualTo(2);
@@ -65,7 +66,7 @@ class ChangeHistoryTest {
     void 세_번째_요청까지_거절되면_새_변경이다() {
         ChangeRequest request = split(BORROWER, 1, 3);
         request.reject(null, null, Instant.now());
-        ChangeHistory history = new ChangeHistory(List.of(request), List.of(FIRST, SECOND, THIRD));
+        ChangeHistory history = new ChangeHistory(List.of(request), List.of(FIRST, SECOND, THIRD), Set.of());
 
         assertThat(history.reproposeUntil(request)).isNull();
         assertThat(history.nextChangeNo(BORROWER)).isEqualTo(2);

@@ -7,10 +7,12 @@ import com.br.contract.entity.ChangeStatus;
 import com.br.contract.entity.ChangeType;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ScheduleItem;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 /** 계약 하나에 오간 변경 요청 전부. 먼저 보낸 것부터 담는다. 횟수 · 다시 제안 기한 · 바꾸기 전 회차표를 여기서 셈한다. */
 class ChangeHistory {
@@ -22,12 +24,15 @@ class ChangeHistory {
 
     private final List<ChangeRequest> requests;
     private final List<ScheduleItem> initialSchedule;
+    private final Set<Long> waitingBatchIds;
     // 번호를 계산하는 사이 자정이 지나도 같은 날로 본다
     private final LocalDate today = LocalDate.now(KST);
 
-    ChangeHistory(List<ChangeRequest> requests, List<ScheduleItem> initialSchedule) {
+    /** @param waitingBatchIds 아직 답하지 않은 사람이 있는 묶음 */
+    ChangeHistory(List<ChangeRequest> requests, List<ScheduleItem> initialSchedule, Set<Long> waitingBatchIds) {
         this.requests = new ArrayList<>(requests);
         this.initialSchedule = initialSchedule;
+        this.waitingBatchIds = waitingBatchIds;
     }
 
     List<ChangeRequest> requests() {
@@ -91,10 +96,16 @@ class ChangeHistory {
                 .toList();
     }
 
+    /** 묶음은 모두 수락해야 서명 기한이 정해진다. 그 전에 저장된 기한은 DB 제약 때문에 넣은 값이라 알리지 않는다 */
+    Instant signDueAt(ChangeRequest change) {
+        return change.getBatchId() != null && waitingBatchIds.contains(change.getBatchId()) ? null
+                : change.getSignDueAt();
+    }
+
     ChangeResponse toResponse(ChangeRequest change, Contract contract) {
         return new ChangeResponse(change.getId(), groupId(change), change.getRequestNo(), change.getType(),
                 contract.roleOf(change.getRequesterId()), before(change), change.getSchedule(), change.getMessage(),
-                change.getStatus(), change.getExpiresAt(), change.getSignDueAt(), change.getEndReason(),
+                change.getStatus(), change.getExpiresAt(), signDueAt(change), change.getEndReason(),
                 change.getRejectReasonCode(), change.getRejectMessage(), change.getSource(), change.getCreatedAt(),
                 change.getAnsweredAt(), change.getAppliedAt(), change.getBatchId());
     }

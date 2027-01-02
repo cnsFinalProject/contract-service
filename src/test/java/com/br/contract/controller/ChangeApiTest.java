@@ -21,6 +21,7 @@ import com.br.contract.dto.OriginalDocumentResponse;
 import com.br.contract.dto.UserPhoneResponse;
 import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.service.ChangeExpiryScheduler;
+import com.br.contract.service.ChangeRequestService;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -60,6 +61,8 @@ class ChangeApiTest {
     private JdbcTemplate jdbc;
     @Autowired
     private ChangeExpiryScheduler scheduler;
+    @Autowired
+    private ChangeRequestService changeRequestService;
     @MockitoBean
     private UserClient userClient;
     @MockitoBean
@@ -309,7 +312,12 @@ class ChangeApiTest {
 
         mockMvc.perform(as(BORROWER, MockMvcRequestBuilders.get(batch))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.signDueAt").isEmpty());
-        accept(OTHER_LENDER, second).andExpect(status().isOk());
+        assertThat(changeRequestService.getBorrowedContracts(BORROWER).items())
+                .hasSize(2).allSatisfy(item -> assertThat(item.pendingChange().signDueAt()).isNull());
+        accept(OTHER_LENDER, second).andExpect(status().isOk())
+                .andExpect(jsonPath("$.change.signDueAt").isNotEmpty());
+        assertThat(changeRequestService.getBorrowedContracts(BORROWER).items())
+                .hasSize(2).allSatisfy(item -> assertThat(item.pendingChange().signDueAt()).isNotNull());
         mockMvc.perform(as(BORROWER, MockMvcRequestBuilders.get(batch)))
                 .andExpect(jsonPath("$.signDueAt").isNotEmpty());
 
@@ -354,7 +362,8 @@ class ChangeApiTest {
         proposeBatch(insertContract(LENDER, "REPAYING"), insertContract(OTHER_LENDER, "REPAYING"))
                 .andExpect(status().isCreated());
         long first = jdbc.queryForObject("select min(sn) from tb_chg_dmnd_t", Long.class);
-        accept(LENDER, first).andExpect(status().isOk());
+        accept(LENDER, first).andExpect(status().isOk())
+                .andExpect(jsonPath("$.change.signDueAt").isEmpty());
         assertThat(newVersions()).isEqualTo(1);
         return lastChangeId();
     }
