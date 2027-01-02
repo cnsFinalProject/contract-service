@@ -35,6 +35,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -76,6 +77,9 @@ class ContractQueryServiceTest {
     @Mock
     private OfferInstallmentRepository installmentRepository;
 
+    @Mock
+    private ChangeRequestService changeRequestService;
+
     private ContractQueryService service;
 
     private final List<ContractStatusHistory> histories = new ArrayList<>();
@@ -87,7 +91,8 @@ class ContractQueryServiceTest {
     void setUp() {
         service = new ContractQueryService(contractRepository, peerLinkRepository, historyRepository, inviteRepository,
                 versionRepository,
-                new NegotiationQueryService(contractRepository, offerRepository, installmentRepository));
+                new NegotiationQueryService(contractRepository, offerRepository, installmentRepository),
+                changeRequestService);
         contract = entity(Contract.class);
         set(contract, "id", CONTRACT_ID);
         set(contract, "linkId", LINK_ID);
@@ -104,6 +109,8 @@ class ContractQueryServiceTest {
         lenient().when(contractRepository.findById(CONTRACT_ID)).thenReturn(Optional.of(contract));
         lenient().when(peerLinkRepository.findById(LINK_ID)).thenReturn(Optional.of(link));
         lenient().when(historyRepository.findByContractIdOrderById(CONTRACT_ID)).thenReturn(histories);
+        lenient().when(changeRequestService.history(contract))
+                .thenReturn(new ChangeHistory(List.of(), List.of(), Set.of()));
         changeStatus(ContractStatus.WAITING_PEER, LENDER, 0);
     }
 

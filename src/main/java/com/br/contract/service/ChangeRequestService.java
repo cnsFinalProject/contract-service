@@ -1,6 +1,8 @@
 package com.br.contract.service;
 
 import com.br.common.error.BusinessException;
+import com.br.common.error.CommonErrorCode;
+import com.br.common.error.ErrorCode;
 import com.br.contract.client.RemainingInstallmentsResponse;
 import com.br.contract.client.TradeClient;
 import com.br.contract.client.UserClient;
@@ -15,9 +17,13 @@ import com.br.contract.entity.ChangeStatus;
 import com.br.contract.entity.ChangeType;
 import com.br.contract.entity.Contract;
 import com.br.contract.entity.ContractStatus;
+import com.br.contract.entity.ContractVersion;
+import com.br.contract.entity.PartyRole;
 import com.br.contract.entity.ScheduleItem;
 import com.br.contract.repository.ChangeRequestRepository;
 import com.br.contract.repository.ContractRepository;
+import com.br.contract.repository.ContractVersionRepository;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -25,34 +31,34 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * 도우미가 읽는 변경 요청 조회와 검사 (INT-CTR-03 · 04). 저장하지 않는다.
+ * 도우미가 읽는 변경 요청 조회와 검사 (INT-CTR-03 · 04). 앱이 보내는 요청(API-CTR-29 · 34)도 같은 규칙으로 검사한다. 저장하지 않는다.
  * 다른 서비스를 부르는 동안 DB 연결을 잡지 않도록 메서드에 트랜잭션을 걸지 않는다.
  */
 @Service
 public class ChangeRequestService {
 
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
-    private static final int CHANGES_MAX = 3;
-    private static final int REQUESTS_MAX = 3;
-    private static final int SPLITS_MAX = 3;
 
     private final ContractRepository contractRepository;
     private final ChangeRequestRepository changeRequestRepository;
+    private final ContractVersionRepository versionRepository;
     private final UserClient userClient;
     private final TradeClient tradeClient;
     private final long dailyTransferLimit;
 
     public ChangeRequestService(ContractRepository contractRepository, ChangeRequestRepository changeRequestRepository,
-            UserClient userClient, TradeClient tradeClient,
+            ContractVersionRepository versionRepository, UserClient userClient, TradeClient tradeClient,
             @Value("${br.change.daily-transfer-limit}") long dailyTransferLimit) {
         this.contractRepository = contractRepository;
         this.changeRequestRepository = changeRequestRepository;
+        this.versionRepository = versionRepository;
         this.userClient = userClient;
         this.tradeClient = tradeClient;
         this.dailyTransferLimit = dailyTransferLimit;
@@ -62,19 +68,17 @@ public class ChangeRequestService {
     public BorrowedContractsResponse getBorrowedContracts(long borrowerId) {
         List<Contract> contracts = contractRepository.findByBorrowerIdAndStatusOrderById(borrowerId,
                 ContractStatus.REPAYING);
-        Map<Long, List<ChangeRequest>> requests = changeRequestRepository
-                .findByContractIdInOrderByChangeNoAscRequestNoAsc(contracts.stream().map(Contract::getId).toList())
-                .stream().collect(Collectors.groupingBy(ChangeRequest::getContractId));
+        Map<Long, ChangeHistory> histories = histories(contracts.stream().map(Contract::getId).toList());
         // shortcut: 빌려준 사람마다 user-service를 차례로 부른다. ai가 2초만 기다리니 사람이 많아지면 한 번에 묻는 API로 바꾼다
         Map<Long, String> names = new HashMap<>();
         return new BorrowedContractsResponse(contracts.stream().map(contract -> {
-            List<ChangeRequest> history = requests.getOrDefault(contract.getId(), List.of());
+            ChangeHistory history = histories.get(contract.getId());
             return new BorrowedContractsResponse.Item(contract.getId(), contract.getLenderId(),
                     names.computeIfAbsent(contract.getLenderId(), id -> userClient.getSummary(id).name()),
-                    history.stream().filter(this::isOpen).findFirst().map(open -> toPendingChange(contract, open))
-                            .orElse(null),
-                    limits(contract, history),
-                    history.stream()
+                    history.open()
+                            .map(open -> toPendingChange(contract, open, history.signDueAt(open))).orElse(null),
+                    history.limits(borrowerId),
+                    history.requests().stream()
                             .filter(r -> r.getStatus() == ChangeStatus.REJECTED
                                     && r.getRequesterId().equals(borrowerId))
                             .map(r -> new Rejection(r.getId(), r.getType(), r.getStatus(), r.getRejectReasonCode(),
@@ -87,10 +91,10 @@ public class ChangeRequestService {
     public ChangeValidateResponse validate(ChangeValidateRequest request) {
         Contract contract = contractRepository.findById(request.contractId())
                 .orElseThrow(() -> new BusinessException(ContractErrorCode.CONTRACT_NOT_FOUND));
-        List<ChangeRequest> history = changeRequestRepository
-                .findByContractIdInOrderByChangeNoAscRequestNoAsc(List.of(contract.getId()));
+        ChangeHistory history = history(contract);
 
-        List<ChangeValidateResponse.Error> errors = checkState(contract, request.type(), history);
+        List<ChangeValidateResponse.Error> errors =
+                checkState(contract, contract.getBorrowerId(), request.type(), history);
         // 지금 요청할 수 없는 계약이면 회차표를 볼 필요가 없어 trade를 부르지 않는다
         if (errors.isEmpty()) {
             errors = checkSchedule(request, tradeClient.getRemainingInstallments(contract.getId()), history);
@@ -98,14 +102,81 @@ public class ChangeRequestService {
         return new ChangeValidateResponse(errors.isEmpty(), errors);
     }
 
-    private List<ChangeValidateResponse.Error> checkState(Contract contract, ChangeType type,
-            List<ChangeRequest> history) {
+    ChangeHistory history(Contract contract) {
+        return histories(List.of(contract.getId())).get(contract.getId());
+    }
+
+    /**
+     * 지금 이 사람이 변경 요청을 보낼 수 있는 계약인지 본다. 회차표는 requireSchedule이 본다.
+     *
+     * @param borrowerOnly 도우미 요청안은 빌린 사람만 보낸다
+     */
+    ChangeHistory requireSendable(Contract contract, Long senderId, ChangeType type, boolean borrowerOnly) {
+        PartyRole role = contract.roleOf(senderId);
+        if (role == null) {
+            throw new BusinessException(CommonErrorCode.NOT_PARTY, contractDetail(contract.getId()));
+        }
+        if (borrowerOnly && role != PartyRole.BORROWER) {
+            throw new BusinessException(ContractErrorCode.ROLE_NOT_ALLOWED, contractDetail(contract.getId()));
+        }
+        ChangeHistory history = history(contract);
+        throwFirst(contract.getId(), checkState(contract, senderId, type, history));
+        return history;
+    }
+
+    void requireSchedule(ChangeValidateRequest request, RemainingInstallmentsResponse current,
+            ChangeHistory history) {
+        throwFirst(request.contractId(), checkSchedule(request, current, history));
+    }
+
+    Map<Long, ChangeHistory> histories(List<Long> contractIds) {
+        Map<Long, List<ChangeRequest>> requests = changeRequestRepository
+                .findByContractIdInOrderByChangeNoAscRequestNoAsc(contractIds)
+                .stream().collect(Collectors.groupingBy(ChangeRequest::getContractId));
+        Map<Long, List<ScheduleItem>> schedules = versionRepository
+                .findByContractIdInAndVersion(contractIds, ContractVersion.INITIAL_VERSION)
+                .stream().collect(Collectors.toMap(ContractVersion::getContractId, this::initialSchedule));
+        List<Long> batchIds = requests.values().stream().flatMap(List::stream)
+                .map(ChangeRequest::getBatchId).filter(Objects::nonNull).distinct().toList();
+        Set<Long> waitingBatchIds = changeRequestRepository.findByBatchIdInAndStatus(batchIds, ChangeStatus.PENDING)
+                .stream().map(ChangeRequest::getBatchId).collect(Collectors.toSet());
+        return contractIds.stream().collect(Collectors.toMap(id -> id,
+                id -> new ChangeHistory(requests.getOrDefault(id, List.of()),
+                        schedules.getOrDefault(id, List.of()), waitingBatchIds)));
+    }
+
+    private List<ScheduleItem> initialSchedule(ContractVersion version) {
+        return version.getTerms().installments().stream()
+                .map(i -> new ScheduleItem(String.valueOf(i.seq()), i.dueDate(), i.amount())).toList();
+    }
+
+    /** 앱에는 오류를 하나만 준다. 여러 장을 보낼 때 어느 약속인지 알 수 있게 계약 번호를 함께 준다. */
+    private void throwFirst(Long contractId, List<ChangeValidateResponse.Error> errors) {
+        if (errors.isEmpty()) {
+            return;
+        }
+        ChangeValidateResponse.Error first = errors.getFirst();
+        ErrorCode code = switch (first.code()) {
+            case "INVALID_STATE" -> CommonErrorCode.INVALID_STATE;
+            // 앱 API에는 나누기 한도만의 코드가 없다
+            case "SPLIT_LIMIT_EXCEEDED" -> ContractErrorCode.CHANGE_LIMIT_EXCEEDED;
+            default -> ContractErrorCode.valueOf(first.code());
+        };
+        throw new BusinessException(code, first.message(), contractDetail(contractId));
+    }
+
+    private Map<String, Object> contractDetail(Long contractId) {
+        return Map.of("contractId", contractId);
+    }
+
+    private List<ChangeValidateResponse.Error> checkState(Contract contract, Long senderId, ChangeType type,
+            ChangeHistory history) {
         List<ChangeValidateResponse.Error> errors = new ArrayList<>();
-        Limits limits = limits(contract, history);
+        Limits limits = history.limits(senderId);
         if (contract.getStatus() != ContractStatus.REPAYING) {
             errors.add(error("INVALID_STATE", "갚는 중인 약속만 바꿀 수 있어요."));
         }
-        if (history.stream().anyMatch(this::isOpen)) {
+        if (history.hasOpen()) {
             errors.add(error("CHANGE_ALREADY_OPEN", "이미 진행 중인 변경 요청이 있어요."));
         }
         if (limits.changesUsed() >= limits.changesMax()) {
@@ -121,7 +192,7 @@ public class ChangeRequestService {
     }
 
     private List<ChangeValidateResponse.Error> checkSchedule(ChangeValidateRequest request,
-            RemainingInstallmentsResponse current, List<ChangeRequest> history) {
+            RemainingInstallmentsResponse current, ChangeHistory history) {
         List<ScheduleItem> schedule = request.newSchedule();
         List<ChangeValidateResponse.Error> errors = new ArrayList<>();
         if (current.pendingRepayment() != null) {
@@ -140,7 +211,7 @@ public class ChangeRequestService {
         } else if (pullsForward(schedule, current.items())) {
             errors.add(scheduleInvalid("원래 갚는 날보다 빨라질 수 없어요."));
         }
-        if (history.stream().filter(r -> r.getStatus() == ChangeStatus.REJECTED).reduce((a, b) -> b)
+        if (history.requests().stream().filter(r -> r.getStatus() == ChangeStatus.REJECTED).reduce((a, b) -> b)
                 .filter(rejected -> rejected.getSchedule().equals(schedule)).isPresent()) {
             errors.add(error("SAME_AS_REJECTED", "바로 전에 거절된 요청과 같은 회차표예요."));
         }
@@ -158,7 +229,7 @@ public class ChangeRequestService {
                 expected.add(label);
                 continue;
             }
-            long parts = after.stream().filter(part -> isPartOf(part, label)).count();
+            long parts = after.stream().filter(part -> ChangeHistory.isPartOf(part, label)).count();
             if (parts < 2) {
                 return false;
             }
@@ -169,15 +240,11 @@ public class ChangeRequestService {
         return after.size() == schedule.size() && after.equals(expected);
     }
 
-    /** label이 origin을 바로 나눈 조각인지. 2-1-1은 2-1의 조각이고 2의 조각은 아니다. */
-    private boolean isPartOf(String label, String origin) {
-        return label.startsWith(origin + "-") && label.lastIndexOf('-') == origin.length();
-    }
-
     private boolean pullsForward(List<ScheduleItem> schedule,
             List<RemainingInstallmentsResponse.Item> remaining) {
         return remaining.stream().anyMatch(before -> schedule.stream()
-                .anyMatch(after -> (after.label().equals(before.label()) || isPartOf(after.label(), before.label()))
+                .anyMatch(after -> (after.label().equals(before.label())
+                        || ChangeHistory.isPartOf(after.label(), before.label()))
                         && after.dueDate().isBefore(before.dueDate())));
     }
 
@@ -192,38 +259,10 @@ public class ChangeRequestService {
         return true;
     }
 
-    private Limits limits(Contract contract, List<ChangeRequest> history) {
-        List<ChangeRequest> agreed = history.stream()
-                .filter(r -> r.getStatus() == ChangeStatus.ACCEPTED || r.getStatus() == ChangeStatus.APPLIED).toList();
-        return new Limits(agreed.size(), CHANGES_MAX, requestsInCurrent(contract, history), REQUESTS_MAX,
-                (int) agreed.stream().filter(r -> r.getType() == ChangeType.SPLIT).count(), SPLITS_MAX);
-    }
-
-    /**
-     * 거절 · 철회 뒤에는 요청했던 쪽이 다시 보낼 때만 그 변경이 이어진다(API-CTR-29). 상대가 보내면 새 변경이다.
-     * 마지막 요청까지 거절 · 철회됐으면 그 변경은 끝났고, 다음 요청은 새 변경의 첫 요청이다(F-CTR-26).
-     */
-    private int requestsInCurrent(Contract contract, List<ChangeRequest> history) {
-        if (history.isEmpty()) {
-            return 0;
-        }
-        ChangeRequest last = history.getLast();
-        return switch (last.getStatus()) {
-            case PENDING, ACCEPTED -> last.getRequestNo();
-            case REJECTED, WITHDRAWN -> last.getRequesterId().equals(contract.getBorrowerId())
-                    && last.getRequestNo() < REQUESTS_MAX ? last.getRequestNo() : 0;
-            case APPLIED, EXPIRED -> 0;
-        };
-    }
-
-    private boolean isOpen(ChangeRequest request) {
-        return request.getStatus() == ChangeStatus.PENDING || request.getStatus() == ChangeStatus.ACCEPTED;
-    }
-
-    private PendingChange toPendingChange(Contract contract, ChangeRequest open) {
+    private PendingChange toPendingChange(Contract contract, ChangeRequest open, Instant signDueAt) {
         return new PendingChange(open.getId(), open.getRequestNo(), open.getType(),
                 contract.roleOf(open.getRequesterId()), open.getSchedule(), open.getMessage(), open.getStatus(),
-                open.getExpiresAt(), open.getSignDueAt(), open.getSource(), open.getCreatedAt(), open.getAnsweredAt());
+                open.getExpiresAt(), signDueAt, open.getSource(), open.getCreatedAt(), open.getAnsweredAt());
     }
 
     private ChangeValidateResponse.Error scheduleInvalid(String message) {

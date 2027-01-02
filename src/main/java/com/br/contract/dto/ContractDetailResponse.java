@@ -10,7 +10,7 @@ import lombok.Builder;
 /**
  * 계약 상세(API ContractDetail). 명세의 나머지 필드는 그 값을 만드는 기능에서 더한다.
  * TODO(3.3.4 서명): checks, mySafetyCheck, document
- * TODO(취소, 변경): pendingCancel, pendingChange, changeLimits
+ * TODO(취소): pendingCancel
  *
  * @param contractNo    합의 전이면 null
  * @param endReason     끝난 이유. 진행 중이면 null. 상대가 안전 확인에서 멈췄으면(SAFETY_STOP) QUIT으로 준다
@@ -30,6 +30,8 @@ import lombok.Builder;
  * @param endedByRole   연결이나 협상을 끝낸 사람. 기한이 지나 시스템이 끝냈으면 null
  * @param closedAt      계약이 끝난 시각(완납, 취소, 종료). 진행 중이면 null
  * @param offersPurgeAt 협상 기록을 지우는 시각(ENDED + 30일)
+ * @param pendingChange 답이나 서명을 기다리는 변경 요청. 없으면 null
+ * @param changeLimits  조회한 사람이 쓴 변경 횟수와 한도. 상환 중이 아니면 null
  */
 @Builder(toBuilder = true)
 public record ContractDetailResponse(
@@ -55,6 +57,8 @@ public record ContractDetailResponse(
         Instant endedAt,
         PartyRole endedByRole,
         Instant closedAt,
-        Instant offersPurgeAt
+        Instant offersPurgeAt,
+        ChangeResponse pendingChange,
+        BorrowedContractsResponse.Limits changeLimits
 ) {
 }

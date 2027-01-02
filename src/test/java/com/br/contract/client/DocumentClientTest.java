@@ -46,7 +46,7 @@ class DocumentClientTest {
 
     private static final LocalDate DUE = LocalDate.of(2027, 1, 31);
     private static final OriginalDocumentCreateRequest REQUEST = new OriginalDocumentCreateRequest(
-            10L, "L-20261229-0010", 1, "ORIGINAL", 5L,
+            10L, "L-20261229-0010", 1, "ORIGINAL", 5L, null, null,
             new Parties(new Party(1L, "가짜하나", LocalDate.of(1999, 3, 5), "010-0000-0001"),
                     new Party(2L, "가짜둘", LocalDate.of(1998, 1, 2), "010-0000-0002")),
             new Terms(100, List.of(new Installment("1", DUE, 100))));
