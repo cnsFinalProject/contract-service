@@ -80,13 +80,17 @@ class ContractQueryServiceListTest {
     @Mock
     private OfferInstallmentRepository installmentRepository;
 
+    @Mock
+    private ChangeRequestService changeRequestService;
+
     private ContractQueryService service;
 
     @BeforeEach
     void setUp() {
         service = new ContractQueryService(contractRepository, peerLinkRepository, historyRepository, inviteRepository,
                 versionRepository,
-                new NegotiationQueryService(contractRepository, offerRepository, installmentRepository));
+                new NegotiationQueryService(contractRepository, offerRepository, installmentRepository),
+                changeRequestService);
     }
 
     @Test

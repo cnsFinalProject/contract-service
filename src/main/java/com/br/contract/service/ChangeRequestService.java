@@ -75,7 +75,7 @@ public class ChangeRequestService {
             ChangeHistory history = histories.get(contract.getId());
             return new BorrowedContractsResponse.Item(contract.getId(), contract.getLenderId(),
                     names.computeIfAbsent(contract.getLenderId(), id -> userClient.getSummary(id).name()),
-                    history.requests().stream().filter(ChangeHistory::isOpen).findFirst()
+                    history.open()
                             .map(open -> toPendingChange(contract, open, history.signDueAt(open))).orElse(null),
                     history.limits(borrowerId),
                     history.requests().stream()
@@ -129,7 +129,7 @@ public class ChangeRequestService {
         throwFirst(request.contractId(), checkSchedule(request, current, history));
     }
 
-    private Map<Long, ChangeHistory> histories(List<Long> contractIds) {
+    Map<Long, ChangeHistory> histories(List<Long> contractIds) {
         Map<Long, List<ChangeRequest>> requests = changeRequestRepository
                 .findByContractIdInOrderByChangeNoAscRequestNoAsc(contractIds)
                 .stream().collect(Collectors.groupingBy(ChangeRequest::getContractId));

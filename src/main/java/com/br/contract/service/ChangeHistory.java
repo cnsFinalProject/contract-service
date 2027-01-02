@@ -2,16 +2,19 @@ package com.br.contract.service;
 
 import com.br.contract.dto.BorrowedContractsResponse.Limits;
 import com.br.contract.dto.ChangeResponse;
+import com.br.contract.dto.MyAction;
 import com.br.contract.entity.ChangeRequest;
 import com.br.contract.entity.ChangeStatus;
 import com.br.contract.entity.ChangeType;
 import com.br.contract.entity.Contract;
+import com.br.contract.entity.PartyRole;
 import com.br.contract.entity.ScheduleItem;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /** 계약 하나에 오간 변경 요청 전부. 먼저 보낸 것부터 담는다. 횟수 · 다시 제안 기한 · 바꾸기 전 회차표를 여기서 셈한다. */
@@ -44,7 +47,29 @@ class ChangeHistory {
     }
 
     boolean hasOpen() {
-        return requests.stream().anyMatch(ChangeHistory::isOpen);
+        return open().isPresent();
+    }
+
+    /** 답이나 서명을 기다리는 요청. 한 계약에 하나뿐이다 */
+    Optional<ChangeRequest> open() {
+        return requests.stream().filter(ChangeHistory::isOpen).findFirst();
+    }
+
+    /**
+     * 상환 중인 계약에서 지금 할 일. 새 차용증은 수락한 사람이 먼저 서명한다(API-CTR-22).
+     * TODO(3.3.7 상환): 빌린 사람의 REPAY는 갚는 날이 된 회차를 아는 trade에 물어야 한다. 그것을 가려야 하는 때는 null이다
+     */
+    MyAction myActionOf(Long userId, PartyRole role) {
+        ChangeRequest open = open().orElse(null);
+        if (open != null && !open.getRequesterId().equals(userId)) {
+            return open.getStatus() == ChangeStatus.PENDING ? MyAction.RESPOND_CHANGE : MyAction.SIGN_CHANGE;
+        }
+        if (role == PartyRole.LENDER) {
+            return open == null ? MyAction.WAIT_REPAYMENT : MyAction.WAIT_CHANGE;
+        }
+        // 갚는 날이 된 회차가 있으면 갚기가 먼저다
+        return open == null || before(open).stream().anyMatch(item -> !item.dueDate().isAfter(today))
+                ? null : MyAction.WAIT_CHANGE;
     }
 
     static boolean isOpen(ChangeRequest request) {

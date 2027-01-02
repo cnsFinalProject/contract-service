@@ -285,6 +285,42 @@ class ChangeApiTest {
     }
 
     @Test
+    void 약속_목록과_상세에_걸린_변경과_남은_횟수와_할_일이_나온다() throws Exception {
+        long contractId = insertContract(LENDER, "REPAYING");
+        detail(LENDER, contractId).andExpect(jsonPath("$.myAction").value("WAIT_REPAYMENT"))
+                .andExpect(jsonPath("$.pendingChange").isEmpty())
+                .andExpect(jsonPath("$.changeLimits.changesUsed").value(0))
+                .andExpect(jsonPath("$.changeLimits.changesMax").value(3));
+        card(LENDER).andExpect(jsonPath("$.items[0].changePending").value(false));
+
+        propose(BORROWER, contractId, null);
+        detail(LENDER, contractId).andExpect(jsonPath("$.myAction").value("RESPOND_CHANGE"))
+                .andExpect(jsonPath("$.pendingChange.changeId").value(lastChangeId()))
+                .andExpect(jsonPath("$.pendingChange.before[0].label").value("1"))
+                .andExpect(jsonPath("$.pendingChange.after[1].label").value("1-2"));
+        detail(BORROWER, contractId).andExpect(jsonPath("$.myAction").value("WAIT_CHANGE"))
+                .andExpect(jsonPath("$.changeLimits.requestsInCurrent").value(1));
+        card(LENDER).andExpect(jsonPath("$.items[0].changePending").value(true))
+                .andExpect(jsonPath("$.items[0].myAction").value("RESPOND_CHANGE"));
+
+        // 수락한 사람이 먼저 서명한다
+        accept(LENDER, lastChangeId());
+        detail(LENDER, contractId).andExpect(jsonPath("$.myAction").value("SIGN_CHANGE"))
+                .andExpect(jsonPath("$.pendingChange.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.changeLimits.changesUsed").value(1));
+        detail(BORROWER, contractId).andExpect(jsonPath("$.myAction").value("WAIT_CHANGE"));
+    }
+
+    @Test
+    void 갚는_날이_지났으면_빌린_사람의_할_일을_변경_기다리기로_알리지_않는다() throws Exception {
+        long contractId = insertContract(LENDER, "REPAYING");
+        propose(BORROWER, contractId, null);
+        jdbc.update("update tb_ctrt_ver_d set cnd_cn = replace(cnd_cn, ?, '2020-01-01')", DUE.toString());
+
+        detail(BORROWER, contractId).andExpect(status().isOk()).andExpect(jsonPath("$.myAction").isEmpty());
+    }
+
+    @Test
     void 기한이_지났거나_보낸_뒤_갚는_돈이_달라졌으면_수락할_수_없다() throws Exception {
         long contractId = insertContract(LENDER, "REPAYING");
         propose(BORROWER, contractId, null);
@@ -449,6 +485,14 @@ class ChangeApiTest {
 
     private ResultActions accept(long userId, long changeId) throws Exception {
         return post(userId, "/changes/" + changeId + "/accept", "");
+    }
+
+    private ResultActions detail(long userId, long contractId) throws Exception {
+        return mockMvc.perform(as(userId, MockMvcRequestBuilders.get("/api/v1/contracts/" + contractId)));
+    }
+
+    private ResultActions card(long userId) throws Exception {
+        return mockMvc.perform(as(userId, MockMvcRequestBuilders.get("/api/v1/me/contracts?scope=ACTIVE")));
     }
 
     private int newVersions() {
