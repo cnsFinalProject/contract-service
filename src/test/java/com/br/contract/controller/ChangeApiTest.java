@@ -266,6 +266,7 @@ class ChangeApiTest {
                 .andExpect(jsonPath("$.newDocument.version").value(2))
                 .andExpect(jsonPath("$.newDocument.signOrder[0]").value(LENDER))
                 .andExpect(jsonPath("$.newDocument.signOrder[1]").value(BORROWER));
+        assertThat(events("CHANGE_ACCEPTED")).hasSize(1).allMatch(e -> e.contains("[" + BORROWER + "]"));
         accept(LENDER, changeId).andExpect(jsonPath("$.code").value("INVALID_STATE"));
 
         ArgumentCaptor<OriginalDocumentCreateRequest> request =
@@ -278,8 +279,9 @@ class ChangeApiTest {
         assertThat(newVersions()).isEqualTo(1);
         assertThat(jdbc.queryForObject("select timestampdiff(hour, prcs_dt, sign_expry_dt) from tb_chg_dmnd_t",
                 Integer.class)).isEqualTo(24);
-        // 둘 다 서명해야 바뀌므로 수락만으로는 아무 데도 알리지 않는다
-        assertThat(events("")).hasSize(2).allMatch(e -> e.contains("CHANGE_PROPOSED") || e.contains("\"SENT\""));
+        // 둘 다 서명해야 바뀌므로 요청한 사람에게만 알리고 trade와 ai에는 보내지 않는다
+        assertThat(events("")).hasSize(3).allMatch(e -> e.contains("CHANGE_PROPOSED") || e.contains("\"SENT\"")
+                || e.contains("CHANGE_ACCEPTED"));
     }
 
     @Test
@@ -355,6 +357,83 @@ class ChangeApiTest {
 
         assertThat(statuses()).containsExactly("EXPIRED", "EXPIRED");
         assertThat(newVersions()).isZero();
+    }
+
+    @Test
+    void 묶음에서_수락을_취소하면_답을_기다리던_때로_돌아가고_다시_수락할_수_있다() throws Exception {
+        long second = sendBatchAndAcceptFirst();
+        long first = second - 1;
+
+        post(BORROWER, "/changes/" + first + "/accept-cancel", "")
+                .andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
+        post(OTHER_LENDER, "/changes/" + first + "/accept-cancel", "")
+                .andExpect(jsonPath("$.code").value("NOT_PARTY"));
+        post(LENDER, "/changes/" + first + "/accept-cancel", "").andExpect(status().isOk())
+                .andExpect(jsonPath("$.change.status").value("PENDING"))
+                .andExpect(jsonPath("$.change.answeredAt").isEmpty());
+
+        assertThat(statuses()).containsExactly("PENDING", "PENDING");
+        assertThat(newVersions()).isZero();
+        assertThat(events("CHANGE_ACCEPT_CANCELLED")).hasSize(1);
+        post(LENDER, "/changes/" + first + "/accept-cancel", "")
+                .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+        accept(LENDER, first).andExpect(status().isOk());
+        assertThat(newVersions()).isEqualTo(1);
+    }
+
+    @Test
+    void 답_기한이_지난_뒤에_수락을_취소하면_묶음이_바로_끝난다() throws Exception {
+        long first = sendBatchAndAcceptFirst() - 1;
+        jdbc.update("update tb_chg_dmnd_t set expry_dt = '2020-01-01'");
+
+        post(LENDER, "/changes/" + first + "/accept-cancel", "").andExpect(status().isOk())
+                .andExpect(jsonPath("$.change.status").value("EXPIRED"));
+
+        assertThat(statuses()).containsExactly("EXPIRED", "EXPIRED");
+        assertThat(jdbc.queryForObject("select end_rsn_cd from tb_chg_bndl_t", String.class)).isEqualTo("EXPIRED");
+    }
+
+    @Test
+    void 서명_기한이_지나면_원래_일정으로_끝나고_새로_요청할_수_있다() throws Exception {
+        long contractId = insertContract(LENDER, "REPAYING");
+        propose(BORROWER, contractId, DRAFT_ID);
+        accept(LENDER, lastChangeId()).andExpect(status().isOk());
+        // 하나만 보낸 요청은 수락을 취소할 수 없다
+        post(LENDER, "/changes/" + lastChangeId() + "/accept-cancel", "")
+                .andExpect(jsonPath("$.code").value("INVALID_STATE"));
+
+        scheduler.expireOverdue();
+        assertThat(statuses()).containsExactly("ACCEPTED");
+        passSignDue();
+        scheduler.expireOverdue();
+
+        assertThat(statuses()).containsExactly("EXPIRED");
+        assertThat(jdbc.queryForObject("select end_rsn_cd from tb_chg_dmnd_t", String.class))
+                .isEqualTo("SIGN_EXPIRED");
+        assertThat(newVersions()).isZero();
+        assertThat(events("CHANGE_SIGN_EXPIRED")).hasSize(1);
+        assertThat(events("\"EXPIRED\"")).hasSize(1).allMatch(e -> e.contains(DRAFT_ID));
+        propose(BORROWER, contractId, null).andExpect(status().isCreated());
+    }
+
+    @Test
+    void 묶음의_서명_기한이_지나면_모두_끝나고_도우미에는_한_번_알린다() throws Exception {
+        accept(OTHER_LENDER, sendBatchAndAcceptFirst()).andExpect(status().isOk());
+        passSignDue();
+
+        scheduler.expireOverdue();
+
+        assertThat(statuses()).containsExactly("EXPIRED", "EXPIRED");
+        assertThat(newVersions()).isZero();
+        assertThat(jdbc.queryForObject("select end_rsn_cd from tb_chg_bndl_t", String.class))
+                .isEqualTo("SIGN_EXPIRED");
+        assertThat(events("CHANGE_SIGN_EXPIRED")).hasSize(2);
+        assertThat(events("\"EXPIRED\"")).hasSize(1);
+    }
+
+    /** 서명 기한은 수락한 때부터 24시간보다 이를 수 없어 둘 다 앞당긴다 */
+    private void passSignDue() {
+        jdbc.update("update tb_chg_dmnd_t set prcs_dt = '2020-01-01', sign_expry_dt = '2020-01-02'");
     }
 
     /** 두 명에게 묶어 보내고 첫 번째만 수락한다. 두 번째 요청의 id를 돌려준다. */

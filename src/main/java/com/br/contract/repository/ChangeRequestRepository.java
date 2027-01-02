@@ -20,4 +20,7 @@ public interface ChangeRequestRepository extends JpaRepository<ChangeRequest, Lo
 
     /** 답 기한이 지난 요청 */
     List<ChangeRequest> findByStatusAndExpiresAtLessThanEqualOrderById(ChangeStatus status, Instant now);
+
+    /** 서명 기한이 지난 요청 */
+    List<ChangeRequest> findByStatusAndSignDueAtLessThanEqualOrderById(ChangeStatus status, Instant now);
 }

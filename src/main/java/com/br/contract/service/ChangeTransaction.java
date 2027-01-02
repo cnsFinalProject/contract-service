@@ -10,6 +10,7 @@ import com.br.contract.dto.ChangeResponse;
 import com.br.contract.dto.ChangeValidateRequest;
 import com.br.contract.entity.ChangeBatch;
 import com.br.contract.entity.ChangeBatchEndReason;
+import com.br.contract.entity.ChangeEndReason;
 import com.br.contract.entity.ChangeBatchStatus;
 import com.br.contract.entity.ChangeRequest;
 import com.br.contract.entity.ChangeStatus;
@@ -142,7 +143,8 @@ public class ChangeTransaction {
      * change-accepted(EVT-06)는 여기서 보내지 않는다.
      */
     @Transactional
-    public ChangeResponse accept(Long userId, Long changeId, Collection<Long> contractIds, ContractVersion version) {
+    public ChangeResponse accept(Long userId, Long changeId, Collection<Long> contractIds, ContractVersion version,
+            String actorNameMasked) {
         Map<Long, Contract> contracts = lockAll(contractIds);
         ChangeRequest change = findChange(changeId);
         Contract contract = contracts.get(change.getContractId());
@@ -155,8 +157,34 @@ public class ChangeTransaction {
                 changes.forEach(each -> each.extendSignDue(now));
             }
         }
+        signal(SignalType.CHANGE_ACCEPTED, contract, actorNameMasked, change.getRequesterId());
         log.info("변경 요청 상태 변경 contractId={} changeId={} from={} to={}", contract.getId(), changeId,
                 ChangeStatus.PENDING, ChangeStatus.ACCEPTED);
+        return changeRequestService.history(contract).toResponse(change, contract);
+    }
+
+    /**
+     * API-CTR-36. 묶음이 확정되기 전에 자기 수락을 취소한다. 답 기한은 처음 그대로라 이미 지났으면 바로 끝난다.
+     * 하나만 보낸 요청은 수락을 취소할 수 없고 서명 기한이 지나면 끝난다.
+     */
+    @Transactional
+    public ChangeResponse cancelAccept(Long userId, Long changeId, Collection<Long> contractIds,
+            String actorNameMasked) {
+        Map<Long, Contract> contracts = lockAll(contractIds);
+        ChangeRequest change = findChange(changeId);
+        Contract contract = contracts.get(change.getContractId());
+        requireParty(contract, userId);
+        if (change.getRequesterId().equals(userId)) {
+            throw new BusinessException(ContractErrorCode.ROLE_NOT_ALLOWED);
+        }
+        if (change.getBatchId() == null || change.getStatus() != ChangeStatus.ACCEPTED) {
+            throw new BusinessException(CommonErrorCode.INVALID_STATE);
+        }
+        undoAccept(change);
+        signal(SignalType.CHANGE_ACCEPT_CANCELLED, contract, actorNameMasked, change.getRequesterId());
+        log.info("변경 요청 상태 변경 contractId={} changeId={} from={} to={}", contract.getId(), changeId,
+                ChangeStatus.ACCEPTED, ChangeStatus.PENDING);
+        expireIfOverdue(change, contracts);
         return changeRequestService.history(contract).toResponse(change, contract);
     }
 
@@ -181,28 +209,35 @@ public class ChangeTransaction {
         batch.cancel(ChangeBatchEndReason.WITHDRAWN, now);
     }
 
-    /** 답 기한이 지난 요청을 끝낸다. 묶음에 든 요청이면 묶음 전체를 끝낸다. 그 사이 답이 왔으면 아무것도 하지 않는다. */
+    /** 답 기한이나 서명 기한이 지난 요청을 끝낸다. 묶음에 든 요청이면 묶음 전체를 끝낸다. 그 사이 답이 왔으면 아무것도 하지 않는다. */
     @Transactional
     public void expire(Long changeId, Collection<Long> contractIds) {
         Map<Long, Contract> contracts = lockAll(contractIds);
-        ChangeRequest change = findChange(changeId);
+        expireIfOverdue(findChange(changeId), contracts);
+    }
+
+    private void expireIfOverdue(ChangeRequest change, Map<Long, Contract> contracts) {
         Instant now = now();
-        if (change.getStatus() != ChangeStatus.PENDING || change.isAnswerable(now)) {
+        ChangeEndReason reason = change.overdue(now);
+        if (reason == null) {
             return;
         }
+        boolean signExpired = reason == ChangeEndReason.SIGN_EXPIRED;
         List<ChangeRequest> expired =
                 change.getBatchId() == null ? List.of(change) : openIn(change.getBatchId());
         for (ChangeRequest each : expired) {
             undoAccept(each);
-            each.expire(now);
+            each.expire(reason, now);
             Contract contract = contracts.get(each.getContractId());
-            signal(SignalType.CHANGE_EXPIRED, contract, null, contract.getLenderId(), contract.getBorrowerId());
+            signal(signExpired ? SignalType.CHANGE_SIGN_EXPIRED : SignalType.CHANGE_EXPIRED, contract, null,
+                    contract.getLenderId(), contract.getBorrowerId());
         }
         answered(change, Answer.EXPIRED);
         if (change.getBatchId() != null) {
-            findBatch(change.getBatchId()).cancel(ChangeBatchEndReason.EXPIRED, now);
+            findBatch(change.getBatchId()).cancel(
+                    signExpired ? ChangeBatchEndReason.SIGN_EXPIRED : ChangeBatchEndReason.EXPIRED, now);
         }
-        log.info("변경 요청 답 기한 지남 changeId={} batchId={}", changeId, change.getBatchId());
+        log.info("변경 요청 기한 지남 changeId={} batchId={} reason={}", change.getId(), change.getBatchId(), reason);
     }
 
     private void withdraw(ChangeRequest change, Contract contract, String actorNameMasked, Instant now) {
@@ -231,7 +266,8 @@ public class ChangeTransaction {
 
     /**
      * 수락한 요청이면 답을 기다리던 때로 되돌리고 효력이 없는 새 차용증을 지운다. 외래 키가 서로를 가리켜 이 순서로만 지워진다.
-     * TODO: document에 INT-DOC-04가 생기면 남은 원문 PDF도 지운다.
+     * TODO(결정필요): INT-DOC-04는 documentId로 지우는데 그 번호를 둘 컬럼이 없어 document의 원문은 아직 지우지 않는다.
+     * 다시 수락하면 document가 그 원문을 다시 주고, 새 변경을 수락하면 새것으로 바꾼다.
      */
     private void undoAccept(ChangeRequest change) {
         if (change.getStatus() != ChangeStatus.ACCEPTED) {

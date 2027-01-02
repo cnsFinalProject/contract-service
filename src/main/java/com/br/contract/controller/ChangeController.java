@@ -60,6 +60,12 @@ public class ChangeController {
         return changeService.accept(user.userId(), changeId);
     }
 
+    @PostMapping("/changes/{changeId}/accept-cancel")
+    @Operation(summary = "API-CTR-36 함께 받은 변경 요청의 수락 취소")
+    public ChangeAnswerResponse cancelAccept(@CurrentUser AuthUser user, @PathVariable Long changeId) {
+        return changeService.cancelAccept(user.userId(), changeId);
+    }
+
     @PostMapping("/changes/{changeId}/reject")
     @Operation(summary = "API-CTR-32 변경 요청 거절")
     public ChangeAnswerResponse reject(@CurrentUser AuthUser user, @PathVariable Long changeId,

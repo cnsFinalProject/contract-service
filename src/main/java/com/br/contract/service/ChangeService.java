@@ -124,9 +124,15 @@ public class ChangeService {
                                         i.label(), i.dueDate(), i.amount())).toList())));
         ChangeResponse accepted = changeTransaction.accept(userId, changeId, contractIdsOf(change),
                 ContractVersion.amendment(contract.getId(), version, contractNo, changeId,
-                        termsOf(change.getSchedule(), amount), docHash));
+                        termsOf(change.getSchedule(), amount), docHash), maskedNameOf(userId));
         return new ChangeAcceptResponse(accepted, new ChangeAcceptResponse.NewDocument(
                 contractNo, version, List.of(userId, change.getRequesterId())));
+    }
+
+    /** API-CTR-36 */
+    public ChangeAnswerResponse cancelAccept(Long userId, Long changeId) {
+        return new ChangeAnswerResponse(changeTransaction.cancelAccept(userId, changeId,
+                contractIdsOf(findChange(changeId)), maskedNameOf(userId)));
     }
 
     /** 버전의 회차는 번호가 정수라 순서대로 다시 매긴다. 2-1 같은 표시는 변경 요청에 남는다 */
@@ -187,7 +193,7 @@ public class ChangeService {
                 .toList(), batch.getStatus(), batch.getEndedAt(), batch.getEndReason(), signDueAt);
     }
 
-    /** 답 기한이 지난 요청을 끝낸다 */
+    /** 답 기한이나 서명 기한이 지난 요청을 끝낸다 */
     public void expire(ChangeRequest change) {
         changeTransaction.expire(change.getId(), contractIdsOf(change));
     }

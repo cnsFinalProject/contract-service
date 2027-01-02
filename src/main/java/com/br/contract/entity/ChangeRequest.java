@@ -130,6 +130,15 @@ public class ChangeRequest extends BaseTimeEntity {
         return status == ChangeStatus.PENDING && now.isBefore(expiresAt);
     }
 
+    /** 기한이 지나 끝내야 하는 이유. 답하거나 서명할 시간이 남았거나 이미 끝난 요청이면 null */
+    public ChangeEndReason overdue(Instant now) {
+        return switch (status) {
+            case PENDING -> now.isBefore(expiresAt) ? null : ChangeEndReason.ANSWER_EXPIRED;
+            case ACCEPTED -> now.isBefore(signDueAt) ? null : ChangeEndReason.SIGN_EXPIRED;
+            default -> null;
+        };
+    }
+
     /** 외래 키가 새 차용증을 요구하므로 버전을 저장한 뒤에 부른다 */
     public void accept(Long versionId, Instant now) {
         close(ChangeStatus.ACCEPTED, now);
@@ -163,9 +172,9 @@ public class ChangeRequest extends BaseTimeEntity {
         rejectMessage = message;
     }
 
-    public void expire(Instant now) {
+    public void expire(ChangeEndReason reason, Instant now) {
         close(ChangeStatus.EXPIRED, now);
-        endReason = ChangeEndReason.ANSWER_EXPIRED;
+        endReason = reason;
     }
 
     private void close(ChangeStatus closed, Instant now) {

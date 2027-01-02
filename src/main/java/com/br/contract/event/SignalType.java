@@ -42,8 +42,14 @@ public enum SignalType {
     /** RT-15 변경 요청이 거절됨 */
     CHANGE_REJECTED,
 
+    /** RT-15 변경 요청을 수락함. 새 차용증에 서명해야 바뀐다 */
+    CHANGE_ACCEPTED,
+    /** RT-15 묶음에 든 요청의 수락을 취소함 */
+    CHANGE_ACCEPT_CANCELLED,
     /** RT-15 답 기한이 지남 */
     CHANGE_EXPIRED,
+    /** RT-15 새 차용증에 서명할 기한이 지남 */
+    CHANGE_SIGN_EXPIRED,
 
     /** RT-15 함께 보낸 다른 약속 때문에 변경 요청이 끝남 */
     CHANGE_BATCH_ENDED
