@@ -29,6 +29,7 @@ import org.hibernate.type.SqlTypes;
 public class ChangeRequest extends BaseTimeEntity {
 
     private static final Duration ANSWER_WINDOW = Duration.ofHours(24);
+    private static final Duration SIGN_WINDOW = Duration.ofHours(24);
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -92,6 +93,10 @@ public class ChangeRequest extends BaseTimeEntity {
     @Column(name = "rfsl_msg_cn")
     private String rejectMessage;
 
+    /** 수락해서 만든 새 차용증의 버전. 수락하기 전에는 null */
+    @Column(name = "rslt_ver_sn")
+    private Long resultVersionId;
+
     @Column(name = "sign_expry_dt")
     private Instant signDueAt;
 
@@ -123,6 +128,29 @@ public class ChangeRequest extends BaseTimeEntity {
     /** 답을 기다리는 중이고 답 기한도 남았는지 */
     public boolean isAnswerable(Instant now) {
         return status == ChangeStatus.PENDING && now.isBefore(expiresAt);
+    }
+
+    /** 외래 키가 새 차용증을 요구하므로 버전을 저장한 뒤에 부른다 */
+    public void accept(Long versionId, Instant now) {
+        close(ChangeStatus.ACCEPTED, now);
+        resultVersionId = versionId;
+        extendSignDue(now);
+    }
+
+    /** 묶음의 서명 기한은 마지막 수락부터 센다 */
+    public void extendSignDue(Instant lastAcceptedAt) {
+        signDueAt = lastAcceptedAt.plus(SIGN_WINDOW);
+    }
+
+    /** 아직 효력이 없는 수락을 되돌린다. 새 차용증은 이것을 저장한 뒤에 지운다 */
+    public void cancelAccept() {
+        if (status != ChangeStatus.ACCEPTED) {
+            throw new IllegalStateException("수락한 요청이 아니다 status=" + status);
+        }
+        status = ChangeStatus.PENDING;
+        resultVersionId = null;
+        signDueAt = null;
+        answeredAt = null;
     }
 
     public void withdraw(Instant now) {

@@ -14,6 +14,7 @@ import com.br.contract.entity.ChangeBatchStatus;
 import com.br.contract.entity.ChangeRequest;
 import com.br.contract.entity.ChangeStatus;
 import com.br.contract.entity.Contract;
+import com.br.contract.entity.ContractVersion;
 import com.br.contract.event.ChangeAnsweredEvent;
 import com.br.contract.event.ChangeAnsweredEvent.Answer;
 import com.br.contract.event.SignalEvent;
@@ -21,6 +22,7 @@ import com.br.contract.event.SignalType;
 import com.br.contract.repository.ChangeBatchRepository;
 import com.br.contract.repository.ChangeRequestRepository;
 import com.br.contract.repository.ContractRepository;
+import com.br.contract.repository.ContractVersionRepository;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -45,6 +47,7 @@ public class ChangeTransaction {
     private final ContractRepository contractRepository;
     private final ChangeRequestRepository changeRequestRepository;
     private final ChangeBatchRepository changeBatchRepository;
+    private final ContractVersionRepository contractVersionRepository;
     private final ChangeRequestService changeRequestService;
     private final EventPublisher eventPublisher;
 
@@ -113,23 +116,15 @@ public class ChangeTransaction {
         Map<Long, Contract> contracts = lockAll(contractIds);
         ChangeRequest change = findChange(changeId);
         Contract contract = contracts.get(change.getContractId());
-        requireParty(contract, userId);
-        if (change.getRequesterId().equals(userId)) {
-            throw new BusinessException(ContractErrorCode.ROLE_NOT_ALLOWED);
-        }
         Instant now = now();
-        if (!change.isAnswerable(now)) {
-            // 답 기한이 지났으면 만료 처리가 아직 돌지 않았어도 기한이 지났다고 알린다
-            throw new BusinessException(
-                    change.getStatus() == ChangeStatus.PENDING || change.getStatus() == ChangeStatus.EXPIRED
-                            ? ContractErrorCode.CHANGE_EXPIRED : CommonErrorCode.INVALID_STATE);
-        }
+        requireAnswerable(change, contract, userId, now);
         change.reject(reasonCode, message, now);
         signal(SignalType.CHANGE_REJECTED, contract, actorNameMasked, change.getRequesterId());
         answered(change, Answer.REJECTED);
         if (change.getBatchId() != null) {
             // 나머지 요청은 답을 받지 않고 끝난다. ai는 묶음을 끝낸 약속의 소식만 받는다(EVT-07)
-            for (ChangeRequest other : pendingIn(change.getBatchId())) {
+            for (ChangeRequest other : openIn(change.getBatchId())) {
+                undoAccept(other);
                 other.withdraw(now);
                 Contract otherContract = contracts.get(other.getContractId());
                 if (!otherContract.getLenderId().equals(userId)) {
@@ -139,6 +134,29 @@ public class ChangeTransaction {
             findBatch(change.getBatchId()).cancel(ChangeBatchEndReason.REJECTED, now);
         }
         log.info("변경 요청 거절 contractId={} changeId={} batchId={}", contract.getId(), changeId, change.getBatchId());
+        return changeRequestService.history(contract).toResponse(change, contract);
+    }
+
+    /**
+     * API-CTR-31. 새 차용증을 저장하고 요청을 수락으로 바꾼다(P4). 바뀐 일정은 두 사람이 모두 서명해야 효력이 생기므로
+     * change-accepted(EVT-06)는 여기서 보내지 않는다.
+     */
+    @Transactional
+    public ChangeResponse accept(Long userId, Long changeId, Collection<Long> contractIds, ContractVersion version) {
+        Map<Long, Contract> contracts = lockAll(contractIds);
+        ChangeRequest change = findChange(changeId);
+        Contract contract = contracts.get(change.getContractId());
+        Instant now = now();
+        requireAnswerable(change, contract, userId, now);
+        change.accept(contractVersionRepository.saveAndFlush(version).getId(), now);
+        if (change.getBatchId() != null) {
+            List<ChangeRequest> changes = changeRequestRepository.findByBatchIdOrderByContractId(change.getBatchId());
+            if (changes.stream().allMatch(each -> each.getStatus() == ChangeStatus.ACCEPTED)) {
+                changes.forEach(each -> each.extendSignDue(now));
+            }
+        }
+        log.info("변경 요청 상태 변경 contractId={} changeId={} from={} to={}", contract.getId(), changeId,
+                ChangeStatus.PENDING, ChangeStatus.ACCEPTED);
         return changeRequestService.history(contract).toResponse(change, contract);
     }
 
@@ -154,8 +172,8 @@ public class ChangeTransaction {
             throw new BusinessException(CommonErrorCode.INVALID_STATE);
         }
         Instant now = now();
-        for (ChangeRequest change : pendingIn(batchId)) {
-            if (!change.isAnswerable(now)) {
+        for (ChangeRequest change : openIn(batchId)) {
+            if (change.getStatus() == ChangeStatus.PENDING && !change.isAnswerable(now)) {
                 throw new BusinessException(CommonErrorCode.INVALID_STATE);
             }
             withdraw(change, contracts.get(change.getContractId()), actorNameMasked, now);
@@ -173,8 +191,9 @@ public class ChangeTransaction {
             return;
         }
         List<ChangeRequest> expired =
-                change.getBatchId() == null ? List.of(change) : pendingIn(change.getBatchId());
+                change.getBatchId() == null ? List.of(change) : openIn(change.getBatchId());
         for (ChangeRequest each : expired) {
+            undoAccept(each);
             each.expire(now);
             Contract contract = contracts.get(each.getContractId());
             signal(SignalType.CHANGE_EXPIRED, contract, null, contract.getLenderId(), contract.getBorrowerId());
@@ -187,6 +206,7 @@ public class ChangeTransaction {
     }
 
     private void withdraw(ChangeRequest change, Contract contract, String actorNameMasked, Instant now) {
+        undoAccept(change);
         change.withdraw(now);
         signal(SignalType.CHANGE_WITHDRAWN, contract, actorNameMasked, peerOf(contract, change.getRequesterId()));
         answered(change, Answer.WITHDRAWN);
@@ -202,10 +222,26 @@ public class ChangeTransaction {
         return contracts;
     }
 
-    // 수락이 생기면 수락한 요청도 함께 되돌려야 한다
-    private List<ChangeRequest> pendingIn(Long batchId) {
+    /** 묶음에서 아직 끝나지 않은 요청. 수락했지만 효력이 없는 요청도 들어간다 */
+    private List<ChangeRequest> openIn(Long batchId) {
         return changeRequestRepository.findByBatchIdOrderByContractId(batchId).stream()
-                .filter(r -> r.getStatus() == ChangeStatus.PENDING).toList();
+                .filter(r -> r.getStatus() == ChangeStatus.PENDING || r.getStatus() == ChangeStatus.ACCEPTED)
+                .toList();
+    }
+
+    /**
+     * 수락한 요청이면 답을 기다리던 때로 되돌리고 효력이 없는 새 차용증을 지운다. 외래 키가 서로를 가리켜 이 순서로만 지워진다.
+     * TODO: document에 INT-DOC-04가 생기면 남은 원문 PDF도 지운다.
+     */
+    private void undoAccept(ChangeRequest change) {
+        if (change.getStatus() != ChangeStatus.ACCEPTED) {
+            return;
+        }
+        Long versionId = change.getResultVersionId();
+        change.cancelAccept();
+        changeRequestRepository.flush();
+        contractVersionRepository.deleteById(versionId);
+        contractVersionRepository.flush();
     }
 
     private ChangeRequest findChange(Long changeId) {
@@ -236,6 +272,20 @@ public class ChangeTransaction {
     private static void requireParty(Contract contract, Long userId) {
         if (contract.roleOf(userId) == null) {
             throw new BusinessException(CommonErrorCode.NOT_PARTY);
+        }
+    }
+
+    /** 요청을 받은 사람이 아직 답할 수 있는지 (API-CTR-31 · 32) */
+    static void requireAnswerable(ChangeRequest change, Contract contract, Long userId, Instant now) {
+        requireParty(contract, userId);
+        if (change.getRequesterId().equals(userId)) {
+            throw new BusinessException(ContractErrorCode.ROLE_NOT_ALLOWED);
+        }
+        if (!change.isAnswerable(now)) {
+            // 답 기한이 지났으면 만료 처리가 아직 돌지 않았어도 기한이 지났다고 알린다
+            throw new BusinessException(
+                    change.getStatus() == ChangeStatus.PENDING || change.getStatus() == ChangeStatus.EXPIRED
+                            ? ContractErrorCode.CHANGE_EXPIRED : CommonErrorCode.INVALID_STATE);
         }
     }
 

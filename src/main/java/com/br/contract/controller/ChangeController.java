@@ -2,6 +2,7 @@ package com.br.contract.controller;
 
 import com.br.common.auth.AuthUser;
 import com.br.common.auth.CurrentUser;
+import com.br.contract.dto.ChangeAcceptResponse;
 import com.br.contract.dto.ChangeAnswerResponse;
 import com.br.contract.dto.ChangeBatchCancelResponse;
 import com.br.contract.dto.ChangeBatchDetailResponse;
@@ -51,6 +52,12 @@ public class ChangeController {
     @Operation(summary = "API-CTR-30 변경 요청 거두기")
     public ChangeAnswerResponse withdraw(@CurrentUser AuthUser user, @PathVariable Long changeId) {
         return changeService.withdraw(user.userId(), changeId);
+    }
+
+    @PostMapping("/changes/{changeId}/accept")
+    @Operation(summary = "API-CTR-31 변경 요청 수락")
+    public ChangeAcceptResponse accept(@CurrentUser AuthUser user, @PathVariable Long changeId) {
+        return changeService.accept(user.userId(), changeId);
     }
 
     @PostMapping("/changes/{changeId}/reject")

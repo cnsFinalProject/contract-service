@@ -5,6 +5,7 @@ import com.br.common.error.CommonErrorCode;
 import com.br.contract.client.RemainingInstallmentsResponse;
 import com.br.contract.client.TradeClient;
 import com.br.contract.client.UserClient;
+import com.br.contract.dto.ChangeAcceptResponse;
 import com.br.contract.dto.ChangeAnswerResponse;
 import com.br.contract.dto.ChangeBatchCancelResponse;
 import com.br.contract.dto.ChangeBatchDetailResponse;
@@ -15,28 +16,35 @@ import com.br.contract.dto.ChangeProposeRequest;
 import com.br.contract.dto.ChangeProposeResponse;
 import com.br.contract.dto.ChangeRejectRequest;
 import com.br.contract.dto.ChangeResponse;
+import com.br.contract.dto.OriginalDocumentCreateRequest;
 import com.br.contract.entity.ChangeBatch;
 import com.br.contract.entity.ChangeBatchStatus;
 import com.br.contract.entity.ChangeRequest;
 import com.br.contract.entity.ChangeStatus;
 import com.br.contract.entity.Contract;
+import com.br.contract.entity.ContractVersion;
+import com.br.contract.entity.ScheduleItem;
 import com.br.contract.repository.ChangeBatchRepository;
 import com.br.contract.repository.ChangeRequestRepository;
 import com.br.contract.repository.ContractRepository;
+import com.br.contract.repository.ContractVersionRepository;
 import com.br.contract.util.NameMask;
 import feign.FeignException;
+import java.time.Instant;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 /**
- * 체결한 약속의 변경 요청 (API-CTR-29 · 30 · 32~35 · 37). 저장은 ChangeTransaction이 한다.
- * user와 trade를 부르는 동안 계약 행을 잠그지 않도록 여기에는 트랜잭션을 걸지 않는다.
+ * 체결한 약속의 변경 요청 (API-CTR-29~35 · 37). 저장은 ChangeTransaction이 한다.
+ * user, trade, document를 부르는 동안 계약 행을 잠그지 않도록 여기에는 트랜잭션을 걸지 않는다.
  */
 @Slf4j
 @Service
@@ -50,6 +58,8 @@ public class ChangeService {
     private final ChangeTransaction changeTransaction;
     private final UserClient userClient;
     private final TradeClient tradeClient;
+    private final ContractVersionRepository contractVersionRepository;
+    private final NegotiationService negotiationService;
 
     /** API-CTR-29 */
     public ChangeProposeResponse propose(Long userId, Long contractId, ChangeProposeRequest request) {
@@ -84,6 +94,47 @@ public class ChangeService {
     public ChangeAnswerResponse withdraw(Long userId, Long changeId) {
         return new ChangeAnswerResponse(changeTransaction.withdraw(userId, changeId,
                 contractIdsOf(findChange(changeId)), maskedNameOf(userId)));
+    }
+
+    /** API-CTR-31. document가 멈추면 요청은 그대로다. 다시 누르면 같은 변경이라 document가 처음 만든 원문을 준다 */
+    public ChangeAcceptResponse accept(Long userId, Long changeId) {
+        ChangeRequest change = findChange(changeId);
+        Contract contract = findContract(change.getContractId());
+        ChangeTransaction.requireAnswerable(change, contract, userId, Instant.now());
+        long amount = change.getSchedule().stream().mapToLong(ScheduleItem::amount).sum();
+        RemainingInstallmentsResponse current = tradeClient.getRemainingInstallments(contract.getId());
+        if (current.pendingRepayment() != null) {
+            throw new BusinessException(ContractErrorCode.REPAYMENT_IN_PROGRESS);
+        }
+        if (amount != current.remaining()) {
+            // TODO(결정필요): 요청한 뒤 남은 돈이 바뀐 때의 오류 코드가 명세에 없다
+            throw new BusinessException(ContractErrorCode.SCHEDULE_INVALID);
+        }
+        ContractVersion latest = contractVersionRepository.findTopByContractIdOrderByVersionDesc(contract.getId())
+                .orElseThrow(() -> new IllegalStateException("차용증이 없는 계약 contractId=" + contract.getId()));
+        int version = latest.getVersion() + 1;
+        String contractNo = contract.getContractNo() + "-" + version;
+        // TODO(결정필요): INT-DOC-01의 history(지금까지 거래, 바뀐 내용)는 필드 이름이 명세에 없어 아직 보내지 않는다
+        String docHash = negotiationService.createOriginal(
+                contract.getId(), contract.getLenderId(), contract.getBorrowerId(), parties ->
+                new OriginalDocumentCreateRequest(contract.getId(), contractNo, version, "REPLACEMENT", null, changeId,
+                        latest.getContractNo(), parties,
+                        new OriginalDocumentCreateRequest.Terms(amount, change.getSchedule().stream()
+                                .map(i -> new OriginalDocumentCreateRequest.Installment(
+                                        i.label(), i.dueDate(), i.amount())).toList())));
+        ChangeResponse accepted = changeTransaction.accept(userId, changeId, contractIdsOf(change),
+                ContractVersion.amendment(contract.getId(), version, contractNo, changeId,
+                        termsOf(change.getSchedule(), amount), docHash));
+        return new ChangeAcceptResponse(accepted, new ChangeAcceptResponse.NewDocument(
+                contractNo, version, List.of(userId, change.getRequesterId())));
+    }
+
+    /** 버전의 회차는 번호가 정수라 순서대로 다시 매긴다. 2-1 같은 표시는 변경 요청에 남는다 */
+    private static ContractVersion.Terms termsOf(List<ScheduleItem> schedule, long amount) {
+        List<ScheduleItem> sorted = schedule.stream().sorted(Comparator.comparing(ScheduleItem::dueDate)).toList();
+        return new ContractVersion.Terms(amount, sorted.getLast().dueDate(), IntStream.range(0, sorted.size())
+                .mapToObj(i -> new ContractVersion.Installment(
+                        i + 1, sorted.get(i).dueDate(), sorted.get(i).amount())).toList());
     }
 
     /** API-CTR-32 */
@@ -123,7 +174,9 @@ public class ChangeService {
                 .findAllById(changes.stream().map(ChangeRequest::getContractId).toList())
                 .stream().collect(Collectors.toMap(Contract::getId, contract -> contract));
         Map<Long, String> names = new HashMap<>();
-        // signed와 signDueAt은 바뀐 약속에 서명하는 기능이 생기면 채운다
+        // 서명 기한은 모두 수락했을 때 정해진다. signed는 바뀐 약속에 서명하는 기능이 생기면 채운다
+        Instant signDueAt = changes.stream().allMatch(change -> change.getStatus() == ChangeStatus.ACCEPTED)
+                ? changes.getFirst().getSignDueAt() : null;
         return new ChangeBatchDetailResponse(changes.stream().map(change -> new ChangeBatchDetailResponse.Item(
                 change.getContractId(),
                 names.computeIfAbsent(contracts.get(change.getContractId()).getLenderId(),
@@ -131,7 +184,7 @@ public class ChangeService {
                 change.getStatus(), change.getExpiresAt(), change.getSchedule(), false,
                 change.getStatus() != ChangeStatus.REJECTED ? null : new ChangeBatchDetailResponse.RejectReason(
                         change.getRejectReasonCode(), change.getRejectMessage())))
-                .toList(), batch.getStatus(), batch.getEndedAt(), batch.getEndReason(), null);
+                .toList(), batch.getStatus(), batch.getEndedAt(), batch.getEndReason(), signDueAt);
     }
 
     /** 답 기한이 지난 요청을 끝낸다 */

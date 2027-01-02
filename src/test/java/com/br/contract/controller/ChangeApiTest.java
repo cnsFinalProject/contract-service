@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -15,6 +16,9 @@ import com.br.contract.client.DocumentClient;
 import com.br.contract.client.RemainingInstallmentsResponse;
 import com.br.contract.client.TradeClient;
 import com.br.contract.client.UserClient;
+import com.br.contract.dto.OriginalDocumentCreateRequest;
+import com.br.contract.dto.OriginalDocumentResponse;
+import com.br.contract.dto.UserPhoneResponse;
 import com.br.contract.dto.UserSummaryResponse;
 import com.br.contract.service.ChangeExpiryScheduler;
 import java.time.LocalDate;
@@ -23,6 +27,7 @@ import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -74,10 +79,19 @@ class ChangeApiTest {
             return new RemainingInstallmentsResponse(100_000,
                     List.of(new RemainingInstallmentsResponse.Item("1", DUE)), null);
         });
+        given(userClient.getPhone(any())).willReturn(new UserPhoneResponse("01000000001"));
+        given(documentClient.createOriginal(any())).willAnswer(call -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return new OriginalDocumentResponse("a".repeat(64));
+        });
     }
 
     @AfterEach
     void tearDown() {
+        // 요청과 새 차용증이 서로를 가리켜서 먼저 끊는다
+        jdbc.update("update tb_chg_dmnd_t set stts_cd = 'PENDING', prcs_dt = null, rslt_ver_sn = null,"
+                + " sign_expry_dt = null where rslt_ver_sn is not null");
+        jdbc.update("delete from tb_ctrt_ver_d");
         for (String table : List.of("tb_chg_dmnd_t", "tb_chg_bndl_t", "tb_otbx_evt_t", "tb_ctrt_stts_hstry_l",
                 "tb_ctrt_ver_d", "tb_ctrt_m", "tb_ctpt_lnkg_t")) {
             jdbc.update("delete from " + table);
@@ -232,6 +246,127 @@ class ChangeApiTest {
         assertThat(jdbc.queryForObject("select end_rsn_cd from tb_chg_bndl_t", String.class)).isEqualTo("EXPIRED");
     }
 
+    @Test
+    void 수락하면_새_차용증이_만들어지고_서명을_기다린다() throws Exception {
+        long contractId = insertContract(LENDER, "REPAYING");
+        String contractNo = jdbc.queryForObject("select doc_no from tb_ctrt_m", String.class);
+        propose(BORROWER, contractId, DRAFT_ID);
+        long changeId = lastChangeId();
+
+        accept(BORROWER, changeId).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ROLE_NOT_ALLOWED"));
+        accept(OTHER_LENDER, changeId).andExpect(jsonPath("$.code").value("NOT_PARTY"));
+        accept(LENDER, changeId).andExpect(status().isOk())
+                .andExpect(jsonPath("$.change.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.change.signDueAt").isNotEmpty())
+                .andExpect(jsonPath("$.newDocument.contractNo").value(contractNo + "-2"))
+                .andExpect(jsonPath("$.newDocument.version").value(2))
+                .andExpect(jsonPath("$.newDocument.signOrder[0]").value(LENDER))
+                .andExpect(jsonPath("$.newDocument.signOrder[1]").value(BORROWER));
+        accept(LENDER, changeId).andExpect(jsonPath("$.code").value("INVALID_STATE"));
+
+        ArgumentCaptor<OriginalDocumentCreateRequest> request =
+                ArgumentCaptor.forClass(OriginalDocumentCreateRequest.class);
+        verify(documentClient).createOriginal(request.capture());
+        assertThat(request.getValue().kind()).isEqualTo("REPLACEMENT");
+        assertThat(request.getValue().offerId()).isNull();
+        assertThat(request.getValue().changeId()).isEqualTo(changeId);
+        assertThat(request.getValue().replacesContractNo()).isEqualTo(contractNo);
+        assertThat(newVersions()).isEqualTo(1);
+        assertThat(jdbc.queryForObject("select timestampdiff(hour, prcs_dt, sign_expry_dt) from tb_chg_dmnd_t",
+                Integer.class)).isEqualTo(24);
+        // 둘 다 서명해야 바뀌므로 수락만으로는 아무 데도 알리지 않는다
+        assertThat(events("")).hasSize(2).allMatch(e -> e.contains("CHANGE_PROPOSED") || e.contains("\"SENT\""));
+    }
+
+    @Test
+    void 기한이_지났거나_보낸_뒤_갚는_돈이_달라졌으면_수락할_수_없다() throws Exception {
+        long contractId = insertContract(LENDER, "REPAYING");
+        propose(BORROWER, contractId, null);
+        long changeId = lastChangeId();
+
+        given(tradeClient.getRemainingInstallments(anyLong())).willReturn(new RemainingInstallmentsResponse(70_000,
+                List.of(new RemainingInstallmentsResponse.Item("1", DUE)), null));
+        accept(LENDER, changeId).andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("SCHEDULE_INVALID"));
+        given(tradeClient.getRemainingInstallments(anyLong())).willReturn(new RemainingInstallmentsResponse(100_000,
+                List.of(new RemainingInstallmentsResponse.Item("1", DUE)),
+                new RemainingInstallmentsResponse.PendingRepayment(7L)));
+        accept(LENDER, changeId).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REPAYMENT_IN_PROGRESS"));
+        jdbc.update("update tb_chg_dmnd_t set expry_dt = '2020-01-01'");
+        accept(LENDER, changeId).andExpect(status().isGone())
+                .andExpect(jsonPath("$.code").value("CHANGE_EXPIRED"));
+
+        assertThat(statuses()).containsExactly("PENDING");
+        assertThat(newVersions()).isZero();
+    }
+
+    @Test
+    void 묶음은_모두_수락해야_서명_기한이_정해진다() throws Exception {
+        long second = sendBatchAndAcceptFirst();
+        String batch = "/api/v1/change-batches/" + lastBatchId();
+
+        mockMvc.perform(as(BORROWER, MockMvcRequestBuilders.get(batch))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.signDueAt").isEmpty());
+        accept(OTHER_LENDER, second).andExpect(status().isOk());
+        mockMvc.perform(as(BORROWER, MockMvcRequestBuilders.get(batch)))
+                .andExpect(jsonPath("$.signDueAt").isNotEmpty());
+
+        assertThat(statuses()).containsExactly("ACCEPTED", "ACCEPTED");
+        assertThat(jdbc.queryForObject("select count(distinct sign_expry_dt) from tb_chg_dmnd_t", Integer.class))
+                .isEqualTo(1);
+    }
+
+    @Test
+    void 묶음에서_한_명이_거절하면_수락한_것도_되돌린다() throws Exception {
+        long second = sendBatchAndAcceptFirst();
+
+        post(OTHER_LENDER, "/changes/" + second + "/reject", "{\"reasonCode\":\"DATE\"}").andExpect(status().isOk());
+
+        assertThat(statuses()).containsExactly("WITHDRAWN", "REJECTED");
+        assertThat(newVersions()).isZero();
+    }
+
+    @Test
+    void 묶음을_거두면_수락한_것도_되돌린다() throws Exception {
+        sendBatchAndAcceptFirst();
+
+        post(BORROWER, "/change-batches/" + lastBatchId() + "/cancel", "").andExpect(status().isOk());
+
+        assertThat(statuses()).containsExactly("WITHDRAWN", "WITHDRAWN");
+        assertThat(newVersions()).isZero();
+    }
+
+    @Test
+    void 묶음에서_한_명이_답하지_않으면_수락한_것도_만료된다() throws Exception {
+        sendBatchAndAcceptFirst();
+        jdbc.update("update tb_chg_dmnd_t set expry_dt = '2020-01-01' where stts_cd = 'PENDING'");
+
+        scheduler.expireOverdue();
+
+        assertThat(statuses()).containsExactly("EXPIRED", "EXPIRED");
+        assertThat(newVersions()).isZero();
+    }
+
+    /** 두 명에게 묶어 보내고 첫 번째만 수락한다. 두 번째 요청의 id를 돌려준다. */
+    private long sendBatchAndAcceptFirst() throws Exception {
+        proposeBatch(insertContract(LENDER, "REPAYING"), insertContract(OTHER_LENDER, "REPAYING"))
+                .andExpect(status().isCreated());
+        long first = jdbc.queryForObject("select min(sn) from tb_chg_dmnd_t", Long.class);
+        accept(LENDER, first).andExpect(status().isOk());
+        assertThat(newVersions()).isEqualTo(1);
+        return lastChangeId();
+    }
+
+    private ResultActions accept(long userId, long changeId) throws Exception {
+        return post(userId, "/changes/" + changeId + "/accept", "");
+    }
+
+    private int newVersions() {
+        return jdbc.queryForObject("select count(*) from tb_ctrt_ver_d where ver_no > 1", Integer.class);
+    }
+
     private ResultActions propose(long userId, long contractId, String draftId) throws Exception {
         String ai = draftId == null ? "" : ",\"source\":\"AI\",\"assistantDraftId\":\"" + draftId + "\"";
         return post(userId, "/contracts/" + contractId + "/changes", "{" + change() + ai + "}");
@@ -267,7 +402,14 @@ class ChangeApiTest {
         jdbc.update("insert into tb_ctrt_m (doc_no, ctpt_lnkg_sn, crdtr_sn, dbtr_sn, stts_cd, prn_amt, dudt_ymd,"
                 + " rpmt_type_cd, cmptn_dt) values (?, ?, ?, ?, ?, 100000, ?, 'LUMP_SUM', if(?, now(3), null))",
                 "TEST-" + linkId, linkId, lenderId, BORROWER, status, DUE, status.equals("COMPLETED"));
-        return jdbc.queryForObject("select max(sn) from tb_ctrt_m", Long.class);
+        long contractId = jdbc.queryForObject("select max(sn) from tb_ctrt_m", Long.class);
+        // 첫 차용증 한 줄만 있으면 되어서 근거 제안은 만들지 않는다
+        jdbc.update("set statement foreign_key_checks = 0 for insert into tb_ctrt_ver_d (ctrt_sn, ver_no, ver_doc_no,"
+                + " chg_type_cd, cnd_cn, doc_hash, bss_prp_sn, bss_prp_acpt_flag)"
+                + " select sn, 1, doc_no, 'INITIAL', ?, repeat('0', 64), sn, 1 from tb_ctrt_m where sn = ?",
+                "{\"amount\":100000,\"dueDate\":\"%1$s\",\"installments\":[{\"seq\":1,\"dueDate\":\"%1$s\",\"amount\":100000}]}"
+                        .formatted(DUE), contractId);
+        return contractId;
     }
 
     private long lastChangeId() {

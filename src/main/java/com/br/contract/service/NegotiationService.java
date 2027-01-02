@@ -19,6 +19,7 @@ import com.br.contract.entity.ConnectMethod;
 import com.br.contract.entity.ContractVersion;
 import com.br.contract.util.NameMask;
 import feign.FeignException;
+import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -55,15 +56,21 @@ public class NegotiationService {
 
     /** user나 document가 멈추면 503이고 협상은 그대로다. 다시 누르면 같은 제안이라 document가 처음 만든 원문을 준다 */
     private String createOriginal(Long contractId, Long offerId, NegotiationTransaction.Agreement agreement) {
+        OfferTermsResponse terms = agreement.terms();
+        return createOriginal(contractId, agreement.lenderId(), agreement.borrowerId(), parties ->
+                new OriginalDocumentCreateRequest(contractId, agreement.contractNo(), ContractVersion.INITIAL_VERSION,
+                        "ORIGINAL", offerId, null, null, parties,
+                        new OriginalDocumentCreateRequest.Terms(terms.amount(), terms.installments().stream()
+                                .map(i -> new OriginalDocumentCreateRequest.Installment(
+                                        String.valueOf(i.seq()), i.dueDate(), i.amount())).toList())));
+    }
+
+    /** 두 사람의 정보를 user에서 받아 원문을 만들고 지문을 돌려준다. 트랜잭션 밖에서 부른다 */
+    String createOriginal(Long contractId, Long lenderId, Long borrowerId,
+            Function<OriginalDocumentCreateRequest.Parties, OriginalDocumentCreateRequest> requestOf) {
         try {
-            OfferTermsResponse terms = agreement.terms();
-            return documentClient.createOriginal(new OriginalDocumentCreateRequest(
-                    contractId, agreement.contractNo(), ContractVersion.INITIAL_VERSION, "ORIGINAL", offerId,
-                    new OriginalDocumentCreateRequest.Parties(
-                            partyOf(agreement.lenderId()), partyOf(agreement.borrowerId())),
-                    new OriginalDocumentCreateRequest.Terms(terms.amount(), terms.installments().stream()
-                            .map(i -> new OriginalDocumentCreateRequest.Installment(
-                                    String.valueOf(i.seq()), i.dueDate(), i.amount())).toList()))).docHash();
+            return documentClient.createOriginal(requestOf.apply(new OriginalDocumentCreateRequest.Parties(
+                    partyOf(lenderId), partyOf(borrowerId)))).docHash();
         } catch (InternalApiException e) {
             // 앱의 요청이 틀린 것이 아니다. 그대로 두면 다른 서비스의 4xx 코드가 앱에 나간다
             throw new IllegalStateException("차용증 원문을 만들지 못함 contractId=" + contractId, e);

@@ -10,5 +10,7 @@ public interface ContractVersionRepository extends JpaRepository<ContractVersion
 
     Optional<ContractVersion> findByContractIdAndVersion(Long contractId, int version);
 
+    Optional<ContractVersion> findTopByContractIdOrderByVersionDesc(Long contractId);
+
     List<ContractVersion> findByContractIdInAndVersion(Collection<Long> contractIds, int version);
 }

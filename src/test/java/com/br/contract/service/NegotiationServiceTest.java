@@ -116,7 +116,7 @@ class NegotiationServiceTest {
         given(userClient.getPhone(LENDER)).willReturn(new UserPhoneResponse("01000000001"));
         given(userClient.getPhone(BORROWER)).willReturn(new UserPhoneResponse("0110000002"));
         given(documentClient.createOriginal(new OriginalDocumentCreateRequest(
-                CONTRACT_ID, "L-20261229-0010", 1, "ORIGINAL", 5L,
+                CONTRACT_ID, "L-20261229-0010", 1, "ORIGINAL", 5L, null, null,
                 new OriginalDocumentCreateRequest.Parties(
                         new OriginalDocumentCreateRequest.Party(LENDER, "가짜하나", BIRTH, "010-0000-0001"),
                         new OriginalDocumentCreateRequest.Party(BORROWER, "가짜둘", BIRTH, "011-000-0002")),
