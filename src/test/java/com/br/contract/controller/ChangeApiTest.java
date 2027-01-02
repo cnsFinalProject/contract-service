@@ -475,6 +475,20 @@ class ChangeApiTest {
 
     /** 서명 기한은 수락한 때부터 24시간보다 이를 수 없어 둘 다 앞당긴다 */
     @Test
+    void 서명_기한이_지난_뒤에_수락을_취소하면_서명_기한_만료로_끝난다() throws Exception {
+        long changeId = sendBatchAndAcceptFirst();
+        accept(OTHER_LENDER, changeId).andExpect(status().isOk());
+        passSignDue();
+
+        post(OTHER_LENDER, "/changes/" + changeId + "/accept-cancel", "").andExpect(status().isOk());
+
+        assertThat(statuses()).containsExactly("EXPIRED", "EXPIRED");
+        assertThat(jdbc.queryForObject("select end_rsn_cd from tb_chg_bndl_t", String.class))
+                .isEqualTo("SIGN_EXPIRED");
+        assertThat(events("CHANGE_ACCEPT_CANCELLED")).isEmpty();
+    }
+
+    @Test
     void 모두_서명하면_묶음이_함께_적용되고_trade와_도우미에_알린다() throws Exception {
         long waiting = sendBatchAndAcceptFirst();
         assertThatThrownBy(() -> changeTransaction.apply(waiting, contractIds()))

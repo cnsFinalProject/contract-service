@@ -181,11 +181,15 @@ public class ChangeTransaction {
         if (change.getBatchId() == null || change.getStatus() != ChangeStatus.ACCEPTED) {
             throw new BusinessException(CommonErrorCode.INVALID_STATE);
         }
-        undoAccept(change);
-        signal(SignalType.CHANGE_ACCEPT_CANCELLED, contract, actorNameMasked, change.getRequesterId());
-        log.info("변경 요청 상태 변경 contractId={} changeId={} from={} to={}", contract.getId(), changeId,
-                ChangeStatus.ACCEPTED, ChangeStatus.PENDING);
+        // 서명 기한이 이미 지났으면 취소가 아니라 서명 기한 만료로 끝낸다
         expireIfOverdue(change, contracts);
+        if (change.getStatus() == ChangeStatus.ACCEPTED) {
+            undoAccept(change);
+            signal(SignalType.CHANGE_ACCEPT_CANCELLED, contract, actorNameMasked, change.getRequesterId());
+            log.info("변경 요청 상태 변경 contractId={} changeId={} from={} to={}", contract.getId(), changeId,
+                    ChangeStatus.ACCEPTED, ChangeStatus.PENDING);
+            expireIfOverdue(change, contracts);
+        }
         return changeRequestService.history(contract).toResponse(change, contract);
     }
 
